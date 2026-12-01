@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { windowsBuild, materialSupported, resolveMaterial, windowOptions, applyMaterial } = require('../lib/window-material');
+const { windowsBuild, materialSupported, resolveMaterial, preferredMaterial, windowOptions, applyMaterial } = require('../lib/window-material');
 
 const win11 = { platform: 'win32', release: '10.0.26100' };
 const win11first = { platform: 'win32', release: '10.0.22621' };
@@ -37,6 +37,16 @@ test('window options: transparent background only with a material', () => {
   assert.deepEqual(windowOptions('acrylic', '#090909', win11), { backgroundColor: '#00000000', backgroundMaterial: 'acrylic' });
   assert.deepEqual(windowOptions('acrylic', '#090909', linux), { backgroundColor: '#090909' });
   assert.deepEqual(windowOptions('solid', '#090909', win11), { backgroundColor: '#090909' });
+});
+
+test('heavy can switch back to Mica and respects solid fills and Extreme mode', () => {
+  const settings = { matWindow: 'mica', blur: 'heavy' };
+  assert.equal(preferredMaterial(settings), 'acrylic');
+  assert.equal(preferredMaterial({ ...settings, blur: 'light' }), 'mica');
+  assert.equal(preferredMaterial({ ...settings, blur: 'off', matWindow: 'acrylic' }), 'mica');
+  assert.equal(preferredMaterial({ ...settings, perfMode: 'extreme' }), 'mica');
+  assert.equal(preferredMaterial({ ...settings, matWindow: 'solid' }), 'solid');
+  assert.equal(preferredMaterial({ ...settings, bgType: 'color', bgScope: 'everywhere' }), 'solid');
 });
 
 test('switching a live window sets color and material together', () => {

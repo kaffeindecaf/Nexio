@@ -281,7 +281,7 @@ renderSettings = function (el) {
   $$('.theme[data-theme]', el).forEach(b => { const pv = $('.pv', b); if (pv) pv.classList.add('pv-' + b.dataset.theme); });
   const live = $('#nx-live', el);
   if (live && !live.querySelector('[value=city]')) {
-    const extra = [['city', 'Midnight city'], ['nebula', 'Nebula'], ['embers', 'Embers'], ['coderain', 'Code rain'], ['deepsea', 'Deep sea'], ['dunes', 'Desert dunes'], ['petals', 'Cherry blossoms'], ['wireframe', 'Wireframe'], ['orbs', 'Pastel orbs'], ['planes', 'Paper planes'], ['lagoon', 'Tropical lagoon'], ['deepwave', 'Deep wave'], ['plaza', 'Bubbles']];
+    const extra = [['city', 'Midnight city'], ['nebula', 'Nebula'], ['embers', 'Embers'], ['coderain', 'Code rain'], ['deepsea', 'Deep sea'], ['dunes', 'Desert dunes'], ['petals', 'Cherry blossoms'], ['wireframe', 'Wireframe'], ['harmonograph', 'Harmonograph'], ['torus', 'Torus mesh'], ['orbs', 'Pastel orbs'], ['planes', 'Paper planes'], ['lagoon', 'Tropical lagoon'], ['deepwave', 'Deep wave'], ['plaza', 'Bubbles']];
     const offOpt = live.querySelector('[value=off]');
     extra.forEach(([v, l]) => { const o = document.createElement('option'); o.value = v; o.textContent = l; o.selected = S.settings.liveWallpaper === v; live.insertBefore(o, offOpt); });
   }

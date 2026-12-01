@@ -148,7 +148,7 @@ const DEFAULT_SETTINGS = {
     { t: 'Roblox', u: 'https://www.roblox.com' }
   ],
   customCss: '/* Your own CSS — applied live to Nexio.\n   Example:\n.tab.active { border-color: var(--accent); }\n*/\n',
-  vpn: { enabled: false, mode: 'tor', torConnection: 'auto', type: 'socks5', host: '', port: '', bypass: '' }
+  vpn: { enabled: false, mode: 'tor', torConnection: 'auto', torBridges: '', type: 'socks5', host: '', port: '', bypass: '' }
 };
 
 const S = {
@@ -217,7 +217,7 @@ function hexToRgb(h) {
 }
 const lum = h => { const [r, g, b] = hexToRgb(h).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
 
-let requestedNativeAcrylic = false;
+const UI_SCALES = [80, 85, 90, 95, 100, 105, 110, 115, 120, 125, 130, 135, 140, 150, 175, 200];
 
 function applySettings() {
   const s = S.settings, r = document.documentElement.style, b = document.body;
@@ -229,22 +229,14 @@ function applySettings() {
   r.setProperty('--font', `'${s.font}', 'Segoe UI', system-ui, sans-serif`);
   r.setProperty('--anim', dur(1));
   r.setProperty('--tab-w', s.tabWidth + 'px');
+  s.uiScale = UI_SCALES.includes(Number(s.uiScale)) ? Number(s.uiScale) : 100;
   r.setProperty('--ui-zoom', s.uiScale / 100);
   b.classList.toggle('light', lum(s.colors.bg) > .45);
   b.classList.toggle('no-anim', dur(1) === 0);
   b.classList.toggle('glow', !!s.glow);
   // Older profiles stored the acrylic setting as a boolean.
   if (s.blur !== 'heavy') s.blur = s.blur === false || s.blur === 'off' ? 'off' : 'light';
-  const heavy = s.blur === 'heavy' && s.perfMode !== 'extreme';
   b.classList.toggle('blur', s.blur !== 'off' && s.perfMode !== 'extreme');
-  b.classList.toggle('acrylic-heavy', heavy);
-  if (requestedNativeAcrylic !== heavy) {
-    requestedNativeAcrylic = heavy;
-    if (!heavy) b.classList.remove('native-acrylic');
-    api.windowAcrylic(heavy).then(supported => {
-      if (requestedNativeAcrylic === heavy) b.classList.toggle('native-acrylic', heavy && supported);
-    }).catch(() => {});
-  }
   b.classList.toggle('no-labels', !s.toolbarLabels);
   b.classList.toggle('hide-bookmarks', !s.showBookmarksBar);
   b.classList.toggle('hide-status', !s.showStatusBar);
@@ -636,6 +628,7 @@ function activate(t) {
 function showActive() {
   const t = active;
   if (!t) return;
+  if (t.incognito || t.google) stickyNotes?.hide(false);
   if (typeof nxRefreshPasswordPrompt === 'function') nxRefreshPasswordPrompt();
   $$('#views webview').forEach(v => v.classList.toggle('active', v === t.view && !t.internal));
   const internal = $('#internal');
@@ -742,6 +735,7 @@ function createView(t, url) {
     t.loading = false; updateTab(t);
     if (t === active) { loadbar(false); updateNav(); }
     reportSiteGraphVisit(t, t === active ? 'active' : 'open');
+    if (nxSplit && (nxSplit.a === t || nxSplit.b === t)) reportSiteGraphSplit();
   });
   v.addEventListener('did-navigate', e => { t.url = e.url; onNav(t); });
   v.addEventListener('did-navigate-in-page', e => { if (e.isMainFrame) { t.url = e.url; onNav(t); } });
@@ -1237,7 +1231,7 @@ function downloadsPopover() {
 
 /* ------------------------------------------------------------ VPN */
 function torProgressText(p) {
-  const reason = p.fallbackReason ? `Direct Tor ${p.fallbackReason}. Falling back to Snowflake. ` : '';
+  const reason = p.fallbackReason ? p.fallbackReason + ' Trying the next route. ' : '';
   return `${reason}${p.route} · ${p.progress}% · ${p.text}`;
 }
 
@@ -1247,9 +1241,7 @@ function vpnStatusText(v) {
   if (!v.enabled) return 'Your traffic goes direct';
   if (v.mode !== 'tor') return `Via ${v.type}://${v.host}:${v.port}`;
   const route = S.torRoute || 'Tor';
-  return S.torFallbackReason
-    ? `Connected via ${route} after direct Tor ${S.torFallbackReason}.`
-    : `Connected via ${route}.`;
+  return `Connected via ${route}.` + (S.torFallbackReason ? ' ' + S.torFallbackReason : '');
 }
 
 function vpnFormHtml() {
@@ -1257,6 +1249,16 @@ function vpnFormHtml() {
   const tor = v.mode === 'tor';
   const progress = S.vpnBusy ? S.torProgress : null;
   const disabled = S.vpnBusy ? 'disabled' : '';
+  const torModes = [
+    ['auto', 'Automatic (direct, then bridges)'],
+    ['bridges', 'Bridges only (automatic fallback)'],
+    ['direct', 'Direct Tor only'],
+    ['bridge', 'Snowflake only'],
+    ['obfs4', 'obfs4 only'],
+    ['meek_lite', 'meek HTTPS only'],
+    ['custom', 'Custom bridges only']
+  ];
+  const torMode = torModes.some(([id]) => id === v.torConnection) ? v.torConnection : 'auto';
   return `
     <div class="vpn-hero ${v.enabled ? 'on' : ''} ${S.vpnBusy ? 'busy' : ''}">
       <div class="vpn-orb">${icon('shield')}</div>
@@ -1272,13 +1274,18 @@ function vpnFormHtml() {
     ${tor ? `<div class="vpn-form"><div class="full">
       <label>Tor connection
         <select class="inp" data-v="torConnection" ${disabled}>
-          <option value="auto" ${!['direct', 'bridge'].includes(v.torConnection) ? 'selected' : ''}>Automatic (direct, then Snowflake)</option>
-          <option value="direct" ${v.torConnection === 'direct' ? 'selected' : ''}>Direct Tor only</option>
-          <option value="bridge" ${v.torConnection === 'bridge' ? 'selected' : ''}>Snowflake bridge only</option>
+          ${torModes.map(([id, label]) => `<option value="${id}" ${torMode === id ? 'selected' : ''}>${label}</option>`).join('')}
         </select>
-      </label></div></div>
+      </label></div>
+      ${['auto', 'bridges', 'custom'].includes(torMode) ? `<div class="full">
+        <label>Custom Tor bridges
+          <textarea class="inp" data-v="torBridges" rows="3" maxlength="12000" autocomplete="off" spellcheck="false" ${disabled}>${esc(v.torBridges)}</textarea>
+        </label>
+        <div class="vpn-note">Paste one obfs4 or WebTunnel bridge per line. Nexio tries these before the built-in Snowflake, obfs4 and meek routes.</div>
+      </div>` : ''}
+      </div>
       ${!S.torAvailable ? '<div class="vpn-note">Install Tor on Linux or reinstall Nexio on Windows.</div>'
-        : !S.torBridgeAvailable ? '<div class="vpn-note">Snowflake requires Lyrebird. Install it on Linux or reinstall Nexio on Windows.</div>' : ''}`
+        : !S.torBridgeAvailable ? '<div class="vpn-note">Bridges require Lyrebird. Install it on Linux or reinstall Nexio on Windows.</div>' : ''}`
     : `<div class="vpn-form">
         <div class="full"><label>Protocol</label><select class="inp" data-v="type">${['http', 'https', 'socks4', 'socks5'].map(p => `<option value="${p}" ${v.type === p ? 'selected' : ''}>${p === 'socks4' ? 'SOCKS4 (local DNS)' : p.toUpperCase()}</option>`).join('')}</select></div>
         <div><label>Server / host</label><input class="inp" data-v="host" value="${esc(v.host)}" placeholder="e.g. 127.0.0.1, ::1, or proxy.example.com" spellcheck="false"></div>
@@ -1286,6 +1293,8 @@ function vpnFormHtml() {
         <div class="full"><label>Bypass list</label><input class="inp" data-v="bypass" value="${esc(v.bypass)}" placeholder="<local>;*.example.com" spellcheck="false"></div>
         <div class="full vpn-note" style="padding:0">Each bypass rule connects to matching destinations directly and exposes your network address to them. Leave this empty to proxy all matching web traffic.</div>
       </div>`}
+    ${S.vpnBusy && tor ? '<button class="btn sm" id="vpn-cancel">Stop connecting</button>' : ''}
+    ${S.vpnError && v.enabled ? '<button class="btn sm" id="vpn-retry">Retry connection</button>' : ''}
     <div class="ipbox"><div class="ip" id="vpn-ip">${ipText()}</div><button class="btn sm" id="vpn-check" ${disabled}>${icon('globe')}Check IP</button></div>`;
 }
 function ipText() {
@@ -1312,8 +1321,10 @@ function bindVpnForm(root, rerender) {
     S.settings.vpn[i.dataset.v] = i.value.trim();
     saveSettings();
     if (S.settings.vpn.enabled) await setVpn(true);
+    else if (i.dataset.v === 'torConnection') rerender();
   }));
   $('#vpn-toggle', root).addEventListener('change', async e => { await setVpn(e.target.checked); rerender(); });
+  $('#vpn-cancel', root)?.addEventListener('click', () => api.cancelTor());
   $('#vpn-retry', root)?.addEventListener('click', () => setVpn(true));
   $('#vpn-check', root).addEventListener('click', async () => { $('#vpn-ip', root).textContent = 'Checking…'; await checkIp(); const el = $('#vpn-ip', root); if (el) el.innerHTML = ipText(); });
 }
@@ -1331,6 +1342,10 @@ function vpnPopover() {
 async function setVpn(on, quiet) {
   if (S.vpnBusy) return;
   const v = S.settings.vpn;
+  if (on) {
+    v.enabled = true;
+    api.storeSet('settings', S.settings);
+  }
   S.torProgress = null;
   S.ip = null;
   S.vpnBusy = true; updateStatus(); rerenderVpnViews();
@@ -1349,7 +1364,7 @@ async function setVpn(on, quiet) {
   saveSettings();
   updateStatus();
   rerenderVpnViews();
-  if (!quiet && !S.vpnError) checkIp().then(() => { rerenderVpnViews(); updateStatus(); });
+  if (!quiet && !S.vpnError && on && v.mode !== 'tor') checkIp().then(() => { rerenderVpnViews(); updateStatus(); });
 }
 function rerenderVpnViews() {
   if (openPop && openPop.el.classList.contains('vpnpop') && S.rerenderVpn) S.rerenderVpn();
@@ -1567,6 +1582,7 @@ function paletteCommands() {
     c('Downloads', 'download', 'Ctrl+J', () => openPage('downloads')),
     c('Bookmarks', 'bookmark', 'Ctrl+Shift+O', openBookmarkLibrary),
     c('Site graph', 'network', 'Ctrl+Alt+G', nxToggleSiteGraph),
+    c('Notepad', 'notepad', '', () => toggleStickyNotes()),
     c('Tab Time Machine', 'history', '', openTabTimeMachine),
     c('Settings', 'settings', 'Ctrl+,', () => openPage('settings')),
     c('Print', 'print', 'Ctrl+P', () => active && active.ready && !active.internal && active.view.print()),
@@ -1640,8 +1656,9 @@ function openPalette() {
 }
 
 /* ------------------------------------------------------------ closing animation */
-api.on('app-closing', () => {
+api.on('app-closing', async () => {
   closePop(); hidePreview(); flushSaves();
+  await stickyNotes?.save();
   api.win('close-now', !!S.settings?.closeAnimation && dur(1) > 0);
 });
 
@@ -1781,7 +1798,7 @@ function renderNewTab(el) {
         </div>
       </section>
     </div>
-    <button class="btn sm nt-custom" id="nt-custom">${icon('palette')}Customize</button>
+    <div class="nt-custom nt-actions">${!incognito ? `<button class="btn sm" id="nt-notes">${icon('notepad')}Notes</button>` : ''}<button class="btn sm" id="nt-custom">${icon('palette')}Customize</button></div>
   </div>`;
   $$('img[data-letter]', el).forEach(img => {
     img.onload = () => { if (img.naturalWidth <= 1) return img.onerror(); img.parentElement.classList.add('has-img'); };
@@ -1855,6 +1872,7 @@ function renderNewTab(el) {
     $(`.tile[data-i="${s.speedDial.length - 1}"] .tile-open`, el)?.focus();
   });
   $('#nt-custom', el).addEventListener('click', () => openPage('settings', 'newtab'));
+  $('#nt-notes', el)?.addEventListener('click', event => toggleStickyNotes(event.currentTarget));
   const igv = $('#ig-vpn', el); if (igv) igv.onclick = () => vpnPopover();
   const gr = $('.nt-greet', el); if (gr && document.body.classList.contains('th-p5')) gr.innerHTML = [...gr.textContent].map(ch => ch === ' ' ? '<i class="sp"></i>' : `<span>${esc(ch)}</span>`).join('');
   if (s.showClock) clockTimer = setInterval(() => { if (document.hidden) return; const c = $('#nt-clock'); if (c) c.innerHTML = clockHtml(); }, 5000);
@@ -1935,7 +1953,7 @@ const SECTIONS = [
 ];
 const optToggle = (key, label, desc) => `<div class="opt"><div class="ol"><b>${label}</b>${desc ? `<small>${desc}</small>` : ''}</div><div class="oc"><label class="switch"><input type="checkbox" aria-label="${esc(label)}" data-key="${key}" data-type="bool" ${getPath(S.settings, key) ? 'checked' : ''}><b></b></label></div></div>`;
 const optRange = (key, label, desc, min, max, step, fmt) => `<div class="opt"><div class="ol"><b>${label}</b>${desc ? `<small>${desc}</small>` : ''}</div><div class="oc"><input type="range" data-key="${key}" data-type="num" min="${min}" max="${max}" step="${step}" value="${getPath(S.settings, key)}" data-fmt="${fmt}"><span class="rv">${fmtVal(getPath(S.settings, key), fmt)}</span></div></div>`;
-const optSelect = (key, label, desc, opts) => `<div class="opt"><div class="ol"><b>${label}</b>${desc ? `<small>${desc}</small>` : ''}</div><div class="oc"><select class="inp" aria-label="${esc(label)}" data-key="${key}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${String(getPath(S.settings, key)) === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div></div>`;
+const optSelect = (key, label, desc, opts, type = 'text') => `<div class="opt"><div class="ol"><b>${label}</b>${desc ? `<small>${desc}</small>` : ''}</div><div class="oc"><select class="inp" aria-label="${esc(label)}" data-key="${key}" data-type="${type}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${String(getPath(S.settings, key)) === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div></div>`;
 const optText = (key, label, desc, ph = '') => `<div class="opt"><div class="ol"><b>${label}</b>${desc ? `<small>${desc}</small>` : ''}</div><div class="oc"><input class="inp" data-key="${key}" value="${esc(getPath(S.settings, key))}" placeholder="${esc(ph)}" spellcheck="false"></div></div>`;
 function fmtVal(v, f) {
   v = +v;
@@ -1969,9 +1987,9 @@ function renderSettings(el) {
         ${optRange('radius', 'Corner roundness', 'From sharp to bubbly', 0, 20, 1, 'px')}
         ${optSelect('font', 'Interface font', '', ['Segoe UI', 'Segoe UI Variable Display', 'Inter', 'Arial', 'Verdana', 'Tahoma', 'Trebuchet MS', 'Bahnschrift', 'Cascadia Code', 'Consolas', 'Georgia', 'Comic Sans MS'].map(f => [f, f]))}
         ${optToggle('monoUrl', 'Code-style address bar', 'Use a monospace font in the address bar (Xeno vibes)')}
-        ${optRange('uiScale', 'Interface size', 'Scales tabs, toolbar, menus and pages', 80, 140, 5, '%')}
+        ${optSelect('uiScale', 'Interface scale', 'Scales tabs, toolbar, menus and internal pages.', UI_SCALES.map(scale => [scale, scale === 100 ? '100% (Default)' : scale + '%']), 'num')}
         ${optToggle('glow', 'Glow effects', 'Soft accent glow on hover / focus')}
-        ${optSelect('blur', 'Acrylic', 'Light frosts overlays. Heavy also makes the browser background, toolbars and search fields translucent.', [['off', 'Off'], ['light', 'Light'], ['heavy', 'Heavy']])}
+        ${optSelect('blur', 'Acrylic', 'Light frosts overlays. Heavy adds a window backdrop on supported Windows systems when the window material allows it.', [['off', 'Off'], ['light', 'Light'], ['heavy', 'Heavy']])}
         ${optToggle('incognitoTheme', 'Incognito theme', 'Switch to the dark violet “ghost” look whenever an incognito tab is active')}
       </section>
       <section class="card" id="sec-animations"><h2>${icon('sparkle')}Animations</h2>
@@ -2156,7 +2174,11 @@ function bindSettings(el) {
     if (what !== 'history') await api.clearData(what);
     toast('Cleared ' + (what === 'all' ? 'everything' : what), 'ok');
   }));
-  $('#set-export', el).onclick = async () => { if (await api.exportSettings(JSON.stringify(S.settings, null, 2))) toast('Settings exported', 'ok'); };
+  $('#set-export', el).onclick = async () => {
+    const data = clone(S.settings);
+    delete data.vpn.torBridges;
+    if (await api.exportSettings(JSON.stringify(data, null, 2))) toast('Settings exported', 'ok');
+  };
   $('#set-import', el).onclick = async () => {
     const r = await api.importSettings();
     if (!r) return;
@@ -2340,6 +2362,7 @@ function navHistoryMenu(e, dir) {
     setTimeout(() => splash.remove(), dur(140) + 20);
   };
   const splashFallback = setTimeout(() => {
+    if (S.vpnBusy && S.settings?.vpn.mode === 'tor') return;
     dismissSplash();
     if (!S.vpnBusy && S.settings && !tabs.length) createTab();
   }, 7000);
@@ -2376,7 +2399,13 @@ function navHistoryMenu(e, dir) {
   if (S.settings.vpn.enabled) {
     S.vpnBusy = true;
     updateStatus();
+    const cancel = $('#splash-tor-cancel');
+    if (cancel && S.settings.vpn.mode === 'tor') {
+      cancel.hidden = false;
+      cancel.onclick = () => api.cancelTor();
+    }
     const result = await api.proxyStartup().catch(() => ({ error: 'Could not configure the proxy' }));
+    if (cancel) cancel.hidden = true;
     S.vpnBusy = false;
     S.vpnError = result?.error || null;
     S.torProgress = null;

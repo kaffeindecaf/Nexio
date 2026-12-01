@@ -22,17 +22,17 @@ const { createAdblock } = require('./lib/adblock');
 const { createMalwareGuard } = require('./lib/malware');
 const { consentVerdict } = require('./lib/cookie-consent');
 const { memoryStatus } = require('./lib/system-memory');
-const { windowOptions, applyMaterial, resolveMaterial, materialSupported } = require('./lib/window-material');
+const { windowOptions, applyMaterial, preferredMaterial, resolveMaterial, materialSupported } = require('./lib/window-material');
 const { createExtensions } = require('./lib/extensions');
 const { downloadStorePackage } = require('./lib/store-download');
 const { mediaPermissionNames, isOneTimePermission, savedPermissionDecision, migrateMediaPermissions } = require('./lib/site-permissions');
 const { proxyEndpoint, setFixedProxy } = require('./lib/proxy-settings');
+const { torAttempts } = require('./lib/tor-bridges');
 const { privateSessionLifetime } = require('./lib/private-session');
 
 const APP_NAME = 'Nexio';
 Menu.setApplicationMenu(null);
 const IS_WIN = process.platform === 'win32';
-const HAS_NATIVE_ACRYLIC = IS_WIN && Number(process.getSystemVersion().split('.')[2]) >= 22621;
 const IS_LINUX = process.platform === 'linux';
 app.setName(APP_NAME);
 // dev/test runs use a throwaway profile so they never touch the real one
@@ -130,10 +130,8 @@ if (gotLock) {
 /* ------------------------------------------------------------------ */
 /*  Engine switches (must be set before the app is ready)              */
 /* ------------------------------------------------------------------ */
-const wantedMaterial = () => {
-  const s = settings(), m = s.matWindow || 'mica';
-  return m === 'acrylic' && s.perfMode === 'extreme' ? 'mica' : m;
-};
+const wantedMaterial = () => preferredMaterial(settings());
+const liveMaterials = new WeakMap();
 const PERF = settings().perfMode || 'balanced';
 app.commandLine.appendSwitch('enable-gpu-rasterization');
 app.commandLine.appendSwitch('enable-zero-copy');
@@ -180,8 +178,10 @@ function allowedGoogleNavigation(url, subframe = false) {
 }
 const SHELL_URL = pathToFileURL(path.join(__dirname, 'src', 'index.html')).href;
 let proxyEnabled = false;
+let torPrivacy = false;
 let proxyBlocked = true;
 let proxyQueue = Promise.resolve({ ok: true });
+let proxyWork;
 const ENGINES = {
   google: 'https://www.google.com/search?q=%s', duckduckgo: 'https://duckduckgo.com/?q=%s', bing: 'https://www.bing.com/search?q=%s',
   brave: 'https://search.brave.com/search?q=%s', startpage: 'https://www.startpage.com/do/search?q=%s', ecosia: 'https://www.ecosia.org/search?q=%s',
@@ -327,8 +327,7 @@ function hardenShell(w) {
   ['maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen'].forEach(ev => w.on(ev, state));
   // Frameless windows can lose their acrylic/mica after maximize or restore (electron#46753); set it again.
   ['maximize', 'unmaximize', 'restore'].forEach(ev => w.on(ev, () => {
-    const m = resolveMaterial(wantedMaterial());
-    if (m !== 'solid' && !w.isDestroyed()) try { w.setBackgroundMaterial(m); } catch { }
+    if (!w.isDestroyed()) applyMaterial(w, liveMaterials.get(w) || wantedMaterial(), shellBg());
   }));
   w.webContents.on('did-finish-load', state); // so the maximize/restore icon is right from the start
   const ownerId = w.webContents.id;
@@ -381,6 +380,7 @@ function createExtraWindow({ urls = [], incognito = false, x, y, width, height }
     }
   });
   extraWins.add(w);
+  if (incognito) privateShells.add(w.webContents);
   winInit.set(w.webContents.id, { urls: urls.filter(u => typeof u === 'string' && /^(https?:|emi:|file:)/.test(u)).slice(0, 50), incognito: !!incognito });
   hardenShell(w);
   showShell(w, true);
@@ -473,7 +473,7 @@ function copySecret(text) {
 function passwordOrigin(event, expected) {
   const wc = event.sender;
   const frame = event.senderFrame;
-  if (typeof expected !== 'string' || !vault?.available() || vault.broken || vault.locked() ||
+  if (torPrivacy || proxyBlocked || typeof expected !== 'string' || !vault?.available() || vault.broken || vault.locked() ||
       settings().passwordManager === false || wc.isDestroyed() || wc.getType() !== 'webview' ||
       !frame || frame !== wc.mainFrame || wc.session !== session.fromPartition(PART_MAIN) ||
       !isShell(wc.hostWebContents) || !frame.url.startsWith('https:') || isGoogleLogin(frame.url) || isPdfUrl(frame.url)) return null;
@@ -481,16 +481,24 @@ function passwordOrigin(event, expected) {
   return origin === expected && frame.origin === origin ? origin : null;
 }
 
-ipcMain.handle('guest-password:choose', (event, expected, sequence, generate) => {
+ipcMain.handle('guest-password:choose', (event, expected, sequence, generate, singleClick) => {
   const origin = passwordOrigin(event, expected);
-  if (!origin || !Number.isSafeInteger(sequence) || typeof generate !== 'boolean') return null;
+  if (!origin || !Number.isSafeInteger(sequence) || typeof generate !== 'boolean' ||
+      typeof singleClick !== 'boolean') return null;
   const wc = event.sender;
   const owner = guestOwner(wc);
   if (!owner) return null;
   for (const [id, pending] of pendingFills) {
     if (pending.wc === wc) finishPasswordPrompt(pendingFills, id);
   }
-  const accounts = generate ? [] : vault.forOrigin(origin).slice(0, 30).map(item => ({ id: item.id, username: item.username }));
+  const saved = generate ? [] : vault.forOrigin(origin);
+  if (singleClick && saved.length === 1 && settings().passwordAutoFill === true &&
+      owner.isFocused() && wc.isFocused()) {
+    const item = saved[0];
+    try { vault.markUsed(item.id); } catch { }
+    return { username: item.username, password: item.password, automatic: true };
+  }
+  const accounts = saved.slice(0, 30).map(item => ({ id: item.id, username: item.username }));
   if (!generate && !accounts.length) return null;
   const id = ++pwSeq;
   return new Promise(reply => {
@@ -563,6 +571,8 @@ const PERM_LABEL = {
 const PERM_DEFAULTS = { media: 'ask', geolocation: 'block', notifications: 'block', 'clipboard-read': 'ask', midi: 'block', midiSysex: 'block', openExternal: 'ask', 'display-capture': 'ask', 'storage-access': 'block', 'top-level-storage-access': 'block', other: 'ask' };
 const SAFE_PERMS = new Set(['fullscreen', 'clipboard-sanitized-write', 'pointerLock']);
 const DEVICE_PERMS = new Set(['hid', 'usb', 'serial', 'bluetooth', 'window-management', 'keyboardLock', 'keyboard-lock']);
+const TOR_BLOCKED_PERMS = new Set(['geolocation', 'media', 'display-capture', 'speaker-selection',
+  'local-fonts', 'idle-detection', 'clipboard-read', 'storage-access', 'top-level-storage-access']);
 let permSeq = 0;
 const pendingPerms = new Map();
 function permissionDocument(wc, details, permission) {
@@ -700,7 +710,7 @@ function setupSession(ses, { privateSession = false, google = false } = {}) {
     const h = d.requestHeaders;
     for (const name of Object.keys(h)) {
       if (name.toLowerCase() !== 'referer') continue;
-      const referrer = trimReferrer(h[name], d.url);
+      const referrer = trimReferrer(h[name], d.url, torPrivacy);
       if (referrer) h[name] = referrer;
       else delete h[name];
     }
@@ -709,7 +719,7 @@ function setupSession(ses, { privateSession = false, google = false } = {}) {
   });
 
   ses.on('will-download', (event, item, owner) => {
-    if ((google && clearingGoogle) || (incognito && privateLifetime.blocked)) return event.preventDefault();
+    if (proxyBlocked || (google && clearingGoogle) || (incognito && privateLifetime.blocked)) return event.preventDefault();
     const threat = settings().malwareBlock !== false && (malware.check(item.getURL()) || malware.check(item.getURLChain?.()[0] || ''));
     if (threat) {
       event.preventDefault();
@@ -730,6 +740,7 @@ function setupSession(ses, { privateSession = false, google = false } = {}) {
   function permissionDecision(permission, document, names) {
     if (SAFE_PERMS.has(permission)) return true;
     if (DEVICE_PERMS.has(permission) ||
+        (torPrivacy && TOR_BLOCKED_PERMS.has(permission)) ||
         (permission === 'openExternal' && (proxyEnabled || proxyBlocked)) ||
         (google && permission === 'clipboard-read')) return false;
 
@@ -840,13 +851,10 @@ function onDownload(item, privateSession, wc, googleSession = false) {
 /* ------------------------------------------------------------------ */
 /*  Browser proxy                                                       */
 /* ------------------------------------------------------------------ */
-let torProc = null, torPort = null, torRoute = null, torStatus = null, torMode = 'auto';
+let torProc = null, torPorts = null, torRoute = null, torStatus = null, torConfig = '';
 let torStopped = Promise.resolve();
 let torShuttingDown = false;
-const TOR_DIRECT_MS = 30000;
-const TOR_BRIDGE_MS = 90000;
-const TOR_BRIDGE = 'Snowflake bridge';
-const TOR_DIRECT = 'Direct Tor';
+const cancelledProxy = () => ({ error: 'Connection cancelled. Web requests are blocked.' });
 
 function reportTor(status) {
   torStatus = status;
@@ -862,7 +870,6 @@ function bundledTor() {
   if (IS_LINUX) c.push('/usr/bin/tor', '/usr/local/bin/tor', '/usr/sbin/tor'); // use the system Tor package on Linux
   return c.find(p => { try { return fs.existsSync(p); } catch { return false; } });
 }
-const snowflakeBridges = require('./lib/snowflake-bridges.json');
 function lyrebird() {
   const exe = IS_WIN ? 'lyrebird.exe' : 'lyrebird';
   const candidates = [
@@ -873,65 +880,64 @@ function lyrebird() {
   return candidates.find(file => fs.existsSync(file));
 }
 
-async function startTor(mode) {
-  const stopping = { error: 'Tor startup was cancelled. Web requests are blocked.' };
-  if (torShuttingDown) return stopping;
-  if (torProc && torPort && !torProc.killed && torProc.exitCode === null
-    && torProc.signalCode === null && mode === torMode) {
-    return { port: torPort, child: torProc, route: torRoute };
+async function startTor(mode, bridges, signal) {
+  if (torShuttingDown || signal.aborted) return cancelledProxy();
+  let attempts;
+  try { attempts = torAttempts(mode, bridges); }
+  catch (error) { return { error: error.message + ' Web requests are blocked.' }; }
+  const config = JSON.stringify(attempts);
+  if (torProc && torPorts && !torProc.killed && torProc.exitCode === null
+    && torProc.signalCode === null && config === torConfig) {
+    return { ports: torPorts, child: torProc, route: torRoute };
   }
   await stopTor();
-  if (torShuttingDown) return stopping;
-  torMode = mode;
+  if (torShuttingDown || signal.aborted) return cancelledProxy();
+  torConfig = config;
   const exe = bundledTor();
   if (!exe) {
     return { error: IS_LINUX ? 'Install Tor with your package manager and try again. Web requests are blocked.' :
       'The Nexio Tor client is missing. Reinstall Nexio or configure a custom proxy. Web requests are blocked.' };
   }
 
-  let reason;
-  if (mode !== 'bridge') {
-    reportTor({ route: TOR_DIRECT, progress: 0, text: 'Trying a direct connection first.' });
-    const direct = await launchTor(exe, null, TOR_DIRECT_MS);
-    if (direct.port) return direct;
-    if (torShuttingDown) return stopping;
-    reason = direct.failure;
-  }
-
-  if (mode === 'direct') return { error: 'Could not connect directly to Tor. Web requests are blocked.' };
   const transport = lyrebird();
-  const prefix = reason ? `Direct Tor ${reason}. ` : '';
-  if (!transport) {
-    return { error: prefix + 'Snowflake bridge unavailable. ' + (IS_LINUX
-      ? 'Install Lyrebird in /usr/bin or /usr/local/bin and try again.'
-      : 'Reinstall Nexio to restore Lyrebird.') + ' Web requests are blocked.' };
+  const failures = [];
+  for (const attempt of attempts) {
+    if (attempt.bridges && !transport) {
+      failures.push('Bridge transports require Lyrebird.');
+      break;
+    }
+    const fallbackReason = failures.at(-1);
+    reportTor({ route: attempt.label, progress: 0, text: 'Starting Tor…', fallbackReason });
+    const result = await launchTor(exe, attempt.bridges ? transport : null, attempt, fallbackReason, signal)
+      .catch(() => ({ failure: 'could not start' }));
+    if (torShuttingDown || signal.aborted) return cancelledProxy();
+    if (result.ports) return result;
+    failures.push(`${attempt.label} ${result.failure}.`);
   }
-  reportTor({
-    route: TOR_BRIDGE, progress: 0,
-    text: mode === 'bridge' ? 'Starting bridge-only mode with Lyrebird.' : 'Starting Lyrebird.',
-    fallbackReason: reason
-  });
-  const bridge = await launchTor(exe, transport, TOR_BRIDGE_MS, reason);
-  if (bridge.port) return bridge;
-  return { error: prefix + `Snowflake bridge ${bridge.failure}. Web requests are blocked.` };
+  return { error: failures.join(' ') + ' Web requests are blocked.' };
 }
 
-function launchTor(exe, transport, timeout, fallbackReason) {
-  const route = transport ? TOR_BRIDGE : TOR_DIRECT;
-  const dataDir = path.join(app.getPath('userData'), 'tor-data', ...(transport ? ['snowflake'] : []));
+async function launchTor(exe, transport, attempt, fallbackReason, signal) {
+  const route = attempt.label;
+  const dataDir = path.join(app.getPath('userData'), 'tor-data',
+    ...(transport ? [attempt.custom ? 'custom-' + attempt.id : attempt.id] : []));
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-  const config = path.join(dataDir, 'nexio.torrc');
-  fs.writeFileSync(config, '', { mode: 0o600 });
   const controlDir = fs.mkdtempSync(path.join(dataDir, 'control-'));
+  const config = path.join(controlDir, 'torrc');
+  const bridgeConfig = attempt.bridges?.map(bridge => 'Bridge ' + bridge + '\n').join('') || '';
+  fs.writeFileSync(config, bridgeConfig, { mode: 0o600 });
   const portFile = path.join(controlDir, 'port');
   const cookieFile = path.join(controlDir, 'cookie');
-  const args = ['-f', config, 'SocksPort', 'auto', 'DataDirectory', dataDir,
+  const args = ['-f', config, 'DataDirectory', dataDir,
     'ControlPort', 'auto', 'ControlPortWriteToFile', portFile,
     'CookieAuthentication', '1', 'CookieAuthFile', cookieFile,
     'Log', 'notice stdout', 'ClientOnly', '1', 'SafeSocks', '1'];
+  const listenerCount = PAGE_PARTITIONS.length + 1;
+  for (let i = 0; i < listenerCount; i++) {
+    args.push('SocksPort', `auto IsolateDestAddr SessionGroup=${i + 1}`);
+  }
   if (transport) {
-    args.push('UseBridges', '1', 'ClientTransportPlugin', `snowflake exec ./${path.basename(transport)}`);
-    for (const bridge of snowflakeBridges) args.push('Bridge', bridge);
+    args.push('UseBridges', '1', 'ClientTransportPlugin', `${attempt.id} exec ./${path.basename(transport)}`);
   }
   const geo = path.join(path.dirname(exe), '..', 'data');
   if (fs.existsSync(path.join(geo, 'geoip'))) {
@@ -941,6 +947,8 @@ function launchTor(exe, transport, timeout, fallbackReason) {
   const child = spawn(exe, args, {
     windowsHide: true, cwd: path.dirname(transport || exe), stdio: ['ignore', 'pipe', 'ignore']
   });
+  const cancel = () => child.kill();
+  signal.addEventListener('abort', cancel, { once: true });
   torProc = child;
   child.once('close', () => {
     try { fs.rmSync(controlDir, { recursive: true, force: true }); } catch { }
@@ -948,18 +956,20 @@ function launchTor(exe, transport, timeout, fallbackReason) {
   torStopped = new Promise(resolve => child.once('close', resolve));
   return new Promise(resolve => {
     const output = readline.createInterface({ input: child.stdout });
-    let port, bootstrapped = false, checking = false, settled = false, failure = 'stopped before connecting';
+    const ports = new Set();
+    let bootstrapped = false, checking = false, settled = false, failure = 'stopped before connecting';
     const finish = result => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal.removeEventListener('abort', cancel);
       output.close();
       child.stdout.resume();
       resolve(result);
     };
     child.once('error', () => { failure = 'could not start'; });
     child.once('exit', () => {
-      if (torProc === child && torPort) {
+      if (torProc === child && torPorts) {
         proxyBlocked = true;
         const error = `${route} stopped. Web requests are blocked.`;
         reportTor({ route, progress: 0, error });
@@ -969,7 +979,7 @@ function launchTor(exe, transport, timeout, fallbackReason) {
     child.once('close', () => {
       if (torProc === child) {
         torProc = null;
-        torPort = null;
+        torPorts = null;
         torRoute = null;
       }
       finish({ failure });
@@ -978,26 +988,27 @@ function launchTor(exe, transport, timeout, fallbackReason) {
       failure = 'timed out';
       output.close();
       child.kill('SIGKILL');
-    }, timeout);
+    }, attempt.timeout);
     output.on('line', line => {
       if (torProc !== child || child.exitCode !== null || child.signalCode !== null) return;
       // Trust only the listener and bootstrap reported by the child we launched.
       const listener = /Opened Socks listener connection \(ready\) on 127\.0\.0\.1:(\d+)$/.exec(line);
-      if (listener) port = Number(listener[1]);
+      if (listener) ports.add(Number(listener[1]));
       const bootstrap = /Bootstrapped (\d+)%.*?: (.*)$/.exec(line);
       if (bootstrap) {
         const progress = Number(bootstrap[1]);
         reportTor({ route, progress, text: bootstrap[2], fallbackReason });
         bootstrapped = progress === 100;
       }
-      if (!port || !bootstrapped || checking) return;
+      if (ports.size !== listenerCount || !bootstrapped || checking) return;
       checking = true;
       void readTorStatus(portFile, cookieFile).then(status => {
         if (torProc !== child || child.exitCode !== null || child.signalCode !== null) return;
-        if (status.progress !== 100 || status.socksPort !== port) throw new Error('Unexpected Tor status');
-        torPort = port;
+        if (status.progress !== 100 || status.socksPorts.length !== ports.size ||
+            !status.socksPorts.every(port => ports.has(port))) throw new Error('Unexpected Tor status');
+        torPorts = [...ports];
         torRoute = route;
-        finish({ port, child, route });
+        finish({ ports: torPorts, child, route });
       }).catch(() => {
         failure = 'could not be verified';
         if (torProc === child) child.kill();
@@ -1009,7 +1020,7 @@ function launchTor(exe, transport, timeout, fallbackReason) {
 function stopTor() {
   const child = torProc;
   torProc = null;
-  torPort = null;
+  torPorts = null;
   torRoute = null;
   torStatus = null;
   child?.kill();
@@ -1020,18 +1031,29 @@ const proxySessions = () => [...PAGE_PARTITIONS.map(p => session.fromPartition(p
 const invalidateProxyConnections = () => Promise.all(proxySessions().map(s => s.closeAllConnections()));
 
 function configureProxy(cfg) {
+  proxyWork?.abort();
+  const work = new AbortController();
+  proxyWork = work;
   proxyEnabled = !!cfg?.enabled;
+  torPrivacy = proxyEnabled && cfg.mode === 'tor';
   proxyBlocked = true;
+  if (torPrivacy) {
+    clearPasswordPrompts();
+    for (const [id, request] of pendingPerms) {
+      if (TOR_BLOCKED_PERMS.has(request.permission)) finishPermission(id, false, true);
+    }
+  }
   const next = proxyQueue.then(async () => {
     try {
       await invalidateProxyConnections();
-      return await applyProxy(cfg);
+      return work.signal.aborted ? cancelledProxy() : await applyProxy(cfg, work.signal);
     }
     catch { return { error: 'Could not apply proxy settings. Web requests are blocked.' }; }
   });
   proxyQueue = next;
   next.then(result => {
     if (next !== proxyQueue) return;
+    proxyWork = null;
     proxyBlocked = !!result.error || (!!result.torRoute && (!torProc || torProc.exitCode !== null || torProc.signalCode !== null));
     if (!proxyBlocked) initProtection();
   });
@@ -1040,9 +1062,13 @@ function configureProxy(cfg) {
 
 function initProtection(previous) {
   const current = settings();
-  const fetchList = timeout => proxyBlocked ? undefined : (url, init = {}) => session.fromPartition(PART_MAIN).fetch(url, {
-    ...init, credentials: 'omit', signal: init.signal || AbortSignal.timeout(timeout)
-  });
+  const fetchList = timeout => {
+    if (proxyBlocked) return undefined;
+    return (url, init = {}) => {
+      const ses = torPrivacy ? session.defaultSession : session.fromPartition(PART_MAIN);
+      return ses.fetch(url, { ...init, credentials: 'omit', signal: init.signal || AbortSignal.timeout(timeout) });
+    };
+  };
   if (current.malwareBlock !== false && (!previous || previous.malwareBlock === false)) {
     void malware.init(fetchList(15000));
   }
@@ -1051,7 +1077,7 @@ function initProtection(previous) {
   }
 }
 
-async function applyProxy(cfg) {
+async function applyProxy(cfg, signal) {
   const sessions = proxySessions();
   if (cfg && cfg.enabled) {
     // Close connections using the old route before starting Tor.
@@ -1059,27 +1085,30 @@ async function applyProxy(cfg) {
     if (closed.some(result => result.status === 'rejected')) {
       return { error: 'Could not close existing connections. New web requests are blocked.' };
     }
-    let endpoint, torChild, route;
-    let bypass = '';
     if (cfg.mode === 'tor') {
-      const mode = ['direct', 'bridge'].includes(cfg.torConnection) ? cfg.torConnection : 'auto';
-      const r = await startTor(mode);
+      const r = await startTor(cfg.torConnection, cfg.torBridges, signal);
       if (r.error) return { error: r.error };
-      route = r.route;
-      torChild = r.child;
-      endpoint = proxyEndpoint('socks5', '127.0.0.1', r.port);
-    } else {
-      await stopTor();
-      if (!cfg.host || !cfg.port) return { error: 'Enter a proxy host and port first.' };
-      endpoint = proxyEndpoint(cfg.type ?? 'http', cfg.host, cfg.port);
-      if (typeof cfg.bypass === 'string') bypass = cfg.bypass.trim();
+      for (const [index, ses] of sessions.entries()) {
+        if (signal.aborted) break;
+        const torEndpoint = proxyEndpoint('socks5', '127.0.0.1', r.ports[index]);
+        await setFixedProxy([ses], torEndpoint);
+      }
+      if (signal.aborted) {
+        await stopTor();
+        return cancelledProxy();
+      }
+      if (torProc !== r.child || r.child.exitCode !== null || r.child.signalCode !== null) {
+        return { error: 'Tor stopped. Web requests are blocked.' };
+      }
+      return { ok: true, torRoute: r.route, torFallbackReason: torStatus?.fallbackReason };
     }
+    await stopTor();
+    if (!cfg.host || !cfg.port) return { error: 'Enter a proxy host and port first.' };
+    const endpoint = proxyEndpoint(cfg.type ?? 'http', cfg.host, cfg.port);
     if (!endpoint) return { error: 'That proxy protocol or address does not look right.' };
+    const bypass = typeof cfg.bypass === 'string' ? cfg.bypass.trim() : '';
     await setFixedProxy(sessions, endpoint, bypass);
-    if (torChild && (torProc !== torChild || torChild.exitCode !== null || torChild.signalCode !== null)) {
-      return { error: 'Tor stopped. Web requests are blocked.' };
-    }
-    return { ok: true, rules: endpoint.rules, torRoute: route, torFallbackReason: route && torStatus?.fallbackReason };
+    return { ok: true, rules: endpoint.rules };
   }
   await stopTor();
   for (const s of sessions) {
@@ -1423,39 +1452,54 @@ const SUGGEST = {
   startpage: q => `https://duckduckgo.com/ac/?type=list&q=${q}`
 };
 handle('net:suggest', async (_e, q, incognito) => {
+  if (torPrivacy || proxyBlocked) return [];
   if (incognito && (!privateLifetime.inUse || privateLifetime.blocked)) return [];
   if (typeof q !== 'string' || !q.trim() || q.length > 200) return [];
   const mk = SUGGEST[settings().searchEngine] || SUGGEST.google;
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), 1500);
   try {
-    const r = await session.fromPartition(incognito ? PART_INCOG : PART_MAIN).fetch(mk(encodeURIComponent(q.trim())), { signal: ctl.signal, cache: 'no-store' });
+    const r = await session.fromPartition(incognito ? PART_INCOG : PART_MAIN).fetch(mk(encodeURIComponent(q.trim())), { signal: ctl.signal, cache: 'no-store', credentials: 'omit' });
     const j = JSON.parse(await r.text());
     return (Array.isArray(j) && Array.isArray(j[1]) ? j[1] : []).filter(x => typeof x === 'string').slice(0, 6);
   } catch { return []; } finally { clearTimeout(t); }
 });
 
 handle('store:get', () => {
-  const { perms, googleAccount, extensions, bounds, maximized, siteGraph, ...rest } = store;
+  const { perms, googleAccount, extensions, bounds, maximized, siteGraph, notebook, ...rest } = store;
   return rest;
 });
 
-const { newGraph, newContext, recordVisit, graphView, editGraph } = require('./lib/site-graph');
+const { readNotebook, editNotebook } = require('./lib/notebook');
+const privateShells = new WeakSet();
+let liveNotebook;
+function notebookState() {
+  if (!liveNotebook || store.notebook !== liveNotebook) store.notebook = liveNotebook = readNotebook(store.notebook);
+  return liveNotebook;
+}
+handle('notebook:list', e => privateShells.has(e.sender) ? null : notebookState());
+handle('notebook:edit', (e, action, change) => {
+  if (!profileWritable || privateShells.has(e.sender)) return { error: 'The notepad is unavailable here.' };
+  const result = editNotebook(notebookState(), action, change);
+  if (result.ok) saveStore();
+  return result;
+});
+
+const { newGraph, newContext, recordVisit, recordSplit, graphView, editGraph } = require('./lib/site-graph');
 let graphContexts = new WeakMap();
 let graphChangeTimer;
 const graphState = () => store.siteGraph ||= newGraph();
 const announceGraphChange = () => {
   if (graphChangeTimer) return;
-  graphChangeTimer = setTimeout(() => { graphChangeTimer = null; send('site-graph:changed'); }, 1400);
+  graphChangeTimer = setTimeout(() => { graphChangeTimer = null; send('site-graph:changed'); }, 450);
   graphChangeTimer.unref();
 };
 on('site-graph:visit', (e, id, mode) => {
-  if (!profileWritable || (mode !== 'active' && mode !== 'open')) return;
+  if (!profileWritable || privateShells.has(e.sender) || (mode !== 'active' && mode !== 'open')) return;
   const graph = graphState();
   if (!graph.learning) return;
   if (id === null && mode === 'active') {
-    const context = graphContexts.get(e.sender);
-    if (context) context.active = null;
+    graphContexts.delete(e.sender);
     return;
   }
   const wc = ownedGuest(e.sender, id);
@@ -1467,9 +1511,21 @@ on('site-graph:visit', (e, id, mode) => {
     announceGraphChange();
   }
 });
+on('site-graph:split', (e, first, second) => {
+  if (!profileWritable || privateShells.has(e.sender) || first === second) return;
+  const graph = graphState();
+  if (!graph.learning) return;
+  const a = ownedGuest(e.sender, first), b = ownedGuest(e.sender, second);
+  const regular = session.fromPartition(PART_MAIN);
+  if (!a || !b || a.session !== regular || b.session !== regular || a.isLoadingMainFrame() || b.isLoadingMainFrame()) return;
+  if (recordSplit(graph, { url: a.getURL(), title: a.getTitle() }, { url: b.getURL(), title: b.getTitle() })) {
+    saveStore();
+    announceGraphChange();
+  }
+});
 // Options are clamped in viewOptions(); bookmarks feed the bookmark graph tabs
 // and the "same folder" signal.
-handle('site-graph:view', (_e, boardId, options) => graphView(graphState(), typeof boardId === 'string' ? boardId.slice(0, 64) : '', Date.now(), options, store.bookmarks));
+handle('site-graph:view', (_e, boardId, options) => graphView(graphState(), typeof boardId === 'string' ? boardId.slice(0, 64) : '', Date.now(), options, store.bookmarks, store.settings));
 handle('site-graph:edit', (_e, boardId, action, option, options) => {
   if (!profileWritable || typeof boardId !== 'string' || boardId.length > 64 || typeof action !== 'string') return null;
   const graph = graphState();
@@ -1478,7 +1534,7 @@ handle('site-graph:edit', (_e, boardId, action, option, options) => {
   if (action === 'learning' || action === 'clear') graphContexts = new WeakMap();
   saveStore();
   announceGraphChange();
-  return graphView(graph, next, Date.now(), options, store.bookmarks);
+  return graphView(graph, next, Date.now(), options, store.bookmarks, store.settings);
 });
 on('store:set', (e, key, value) => {
   if (!profileWritable || !STORE_KEYS.has(key)) return;
@@ -1488,6 +1544,8 @@ on('store:set', (e, key, value) => {
   store[key] = value; saveStore();
   if (previousSettings) initProtection(previousSettings);
   if (key === 'bookmarks') announceGraphChange();
+  if (previousSettings && ['workspaces', 'readingList'].some(source =>
+    JSON.stringify(previousSettings[source]) !== JSON.stringify(value[source]))) announceGraphChange();
   if (key === 'settings' && value?.passwordManager === false) clearPasswordPrompts();
   if (key !== 'session' && key !== 'pinned') for (const w of shellWins()) if (w.webContents !== e.sender) sendTo(w, 'store-sync', { key, value });
 });
@@ -1499,14 +1557,6 @@ handle('win:list', e => shellWins().filter(w => w.webContents !== e.sender).map(
 // drop a dragged tab onto another Nexio window
 handle('win:send-tab', (_e, targetId, url, incognito) => { const w = shellWins().find(x => x.webContents.id === targetId); if (!w || typeof url !== 'string') return false; sendTo(w, 'open-tab', { url, incognito: !!incognito }); w.focus(); return true; });
 handle('win:cursor', () => { const p = screen.getCursorScreenPoint(); return { x: p.x, y: p.y }; });
-handle('win:acrylic', (e, enabled) => {
-  if (!HAS_NATIVE_ACRYLIC || typeof enabled !== 'boolean') return false;
-  const w = BrowserWindow.fromWebContents(e.sender);
-  if (!w || w.isDestroyed()) return false;
-  w.setBackgroundMaterial(enabled ? 'acrylic' : 'none');
-  if (!enabled) w.setBackgroundColor('#0b0b0c');
-  return enabled;
-});
 
 on('win', (e, a, fade) => {
   const w = BrowserWindow.fromWebContents(e.sender);
@@ -1534,6 +1584,11 @@ on('win', (e, a, fade) => {
 });
 
 handle('proxy:set', (_e, cfg) => configureProxy(cfg));
+handle('tor:cancel', () => {
+  if (!torPrivacy || !proxyWork) return false;
+  proxyWork.abort();
+  return true;
+});
 handle('proxy:startup', async e => {
   if (torStatus) e.sender.send('tor', torStatus);
   const result = await proxyQueue;
@@ -1541,10 +1596,15 @@ handle('proxy:startup', async e => {
 });
 handle('tor:available', () => ({ bundled: !!bundledTor(), bridge: !!lyrebird() }));
 handle('net:ip', async () => {
-  const s = session.fromPartition(PART_MAIN);
+  if (proxyBlocked) return { error: 'Web requests are blocked' };
+  const isTor = torPrivacy, currentRoute = proxyQueue;
+  const s = isTor ? session.defaultSession : session.fromPartition(PART_MAIN);
+  const options = { cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(isTor ? 15000 : 7000) };
   let tor = null;
-  try { const r = await s.fetch('https://check.torproject.org/api/ip', { cache: 'no-store' }); const j = await r.json(); tor = { ip: j.IP, tor: !!j.IsTor }; } catch { }
-  try { const r = await s.fetch('https://ipinfo.io/json', { cache: 'no-store' }); const j = await r.json(); if (j && j.ip) return { ...j, tor: tor ? tor.tor : false }; } catch { }
+  try { const r = await s.fetch('https://check.torproject.org/api/ip', options); const j = await r.json(); if (j.IP) tor = { ip: j.IP, tor: j.IsTor === true }; } catch { }
+  if (currentRoute !== proxyQueue || proxyBlocked) return { error: 'Proxy settings changed during the check' };
+  if (isTor) return tor || { error: 'Could not reach the Tor Project IP check' };
+  try { const r = await s.fetch('https://ipinfo.io/json', options); const j = await r.json(); if (j && j.ip) return { ...j, tor: tor ? tor.tor : false }; } catch { }
   return tor || { error: 'Could not reach the IP check service' };
 });
 handle('net:allow-http', (e, id, url) => {
@@ -1812,7 +1872,8 @@ on('perm:answer', (e, id, allow, remember) => {
   if (typeof allow !== 'boolean' || wc.isDestroyed() || wc.isLoadingMainFrame() ||
       wc.hostWebContents !== e.sender || wc.mainFrame !== frame || frame.url !== url || frame.origin !== origin ||
       (allow && oneTime && savedPermissionDecision(privateSession ? undefined : store.perms, origin + '|', names, permPolicy(permission)) === false) ||
-      (permission === 'openExternal' && (proxyEnabled || proxyBlocked))) {
+      (permission === 'openExternal' && (proxyEnabled || proxyBlocked)) ||
+      (torPrivacy && TOR_BLOCKED_PERMS.has(permission))) {
     return finishPermission(id, false, true);
   }
   if (remember === true && !privateSession && !oneTime) {
@@ -1896,13 +1957,15 @@ handle('file:save', async (e, name, text) => {
   return true;
 });
 
-// window material (acrylic/mica on Windows 11 22H2+). With no argument, just report the current state.
-handle('win:material', (e, choice) => {
+// One material update per window, fed by that window's synchronized settings.
+handle('win:material', (e, appearance) => {
   const supported = materialSupported();
   const osDark = nativeTheme.shouldUseDarkColors;
-  if (choice === undefined) return { material: resolveMaterial(wantedMaterial()), supported, osDark };
-  let material = 'solid';
-  for (const w of shellWins()) material = applyMaterial(w, choice, shellBg());
+  const w = BrowserWindow.fromWebContents(e.sender);
+  if (!appearance) return { material: liveMaterials.get(w) || resolveMaterial(wantedMaterial()), supported, osDark };
+  const choice = preferredMaterial(appearance);
+  const material = applyMaterial(w, choice, shellBg());
+  if (w) liveMaterials.set(w, material);
   return { material, supported, osDark };
 });
 
@@ -2223,6 +2286,7 @@ if (!gotLock) {
     }
     migrateMediaPermissions(store.perms);
     proxyEnabled = !!settings().vpn?.enabled;
+    torPrivacy = proxyEnabled && settings().vpn.mode === 'tor';
     proxyBlocked = proxyEnabled;
     app.userAgentFallback = cleanUA(app.userAgentFallback);
     // the Nexio window itself only gets the permissions it needs (installed fonts for the font picker)

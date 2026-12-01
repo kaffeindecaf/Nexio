@@ -95,10 +95,15 @@ async function probe(existing) {
       'const library = !!document.querySelector(".library-search");' +
       'await nxOpenSiteGraph("bm:");' +
       'const graph = !!siteGraphPanel.view && siteGraphPanel.view.kind === "bookmarks";' +
+      'await toggleStickyNotes();' +
+      'const notes = !stickyNotes.root.hidden && !!stickyNotes.selected;' +
+      'const noteRestored = stickyNotes.title.value === "Release smoke" && $("strong", stickyNotes.editor)?.textContent === "Check release";' +
+      'if (!' + existing + ') { stickyNotes.title.value = "Release smoke";' +
+        'renderNoteRuns(stickyNotes.editor, [{ text:"Check release", bold:true, href:"https://example.test/" }]); stickyNotes.queueSave(); await stickyNotes.save(); }' +
       'if (!' + existing + ') api.storeSet("bookmarks", {entries: [{id:"smoke", parentId:"", url:"https://example.test/", title:"Release smoke"}], folders:[]});' +
-      'return { persisted, loaded, library, graph };' +
+      'return { persisted, loaded, library, graph, notes, noteRestored };' +
     '})()');
-    assert.deepEqual(result, { persisted: existing, loaded: existing, library: true, graph: true });
+    assert.deepEqual(result, { persisted: existing, loaded: existing, library: true, graph: true, notes: true, noteRestored: existing });
     await evaluate("setTimeout(() => api.win('close'), 0); true");
     const resultExit = await Promise.race([exited, delay(7000, null, { ref: false })]);
     assert.deepEqual(resultExit, { code: 0, signal: null }, 'Nexio must close cleanly');
@@ -117,7 +122,7 @@ async function probe(existing) {
     fs.mkdirSync(profile);
     await probe(false);
     await probe(true);
-    console.log('Nexio started with a clean and an existing profile. Bookmark Library and Site Graph opened.');
+    console.log('Nexio started with a clean and an existing profile. Bookmark Library, Site Graph, and Notepad opened.');
   } finally {
     fs.rmSync(temp, { recursive: true, force: true, maxRetries: 4, retryDelay: 250 });
   }

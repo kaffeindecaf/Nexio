@@ -9,7 +9,7 @@ class SiteGraphPanel {
     this.root.setAttribute('aria-label', 'Site graph');
     this.root.innerHTML = `
       <div class="graph-board-row"><nav aria-label="Graph tabs" class="graph-boards"></nav><button class="icon-btn" data-graph="new-board" aria-label="New graph tab" title="New graph tab">${icon('plus')}</button></div>
-      <div class="graph-toolbar"><label class="graph-search">${icon('search')}<input class="inp" type="search" placeholder="Find in graph" aria-label="Find in graph"></label><button class="btn sm graph-add" data-graph="add-node" hidden>${icon('plus')}Site</button><button class="icon-btn" data-graph="controls" aria-label="Graph controls" aria-expanded="false" title="Graph controls">${icon('settings')}</button><button class="icon-btn" data-graph="options" aria-label="Graph options" title="Graph options">${icon('menu')}</button></div>
+      <div class="graph-toolbar"><label class="graph-search">${icon('search')}<input class="inp" type="search" placeholder="Find in graph" aria-label="Find in graph"></label><button class="btn sm graph-add" data-graph="add-node" hidden>${icon('plus')}Site</button><button class="icon-btn" data-graph-notes aria-label="Open notepad" title="Notepad">${icon('notepad')}</button><button class="icon-btn" data-graph="controls" aria-label="Graph controls" aria-expanded="false" title="Graph controls">${icon('settings')}</button><button class="icon-btn" data-graph="options" aria-label="Graph options" title="Graph options">${icon('menu')}</button></div>
       <section class="graph-controls" aria-label="Graph controls" hidden></section>
       <div class="graph-folder-bar" hidden></div>
       <div class="graph-stage"><canvas tabindex="0" aria-label="Relationship map. Arrow keys pan, plus and minus zoom, zero fits."></canvas><div class="graph-empty" role="status"></div>
@@ -23,16 +23,21 @@ class SiteGraphPanel {
     parent.append(this.root);
     this.canvas = new SiteGraphCanvas($('canvas', this.root), id => this.select(id), id => this.openSite(id), (id, point) => this.edit('position-node', { id, x: point.x, y: point.y }));
     this.root.addEventListener('click', e => this.click(e));
+    $('[data-graph-notes]', this.root).onclick = event => toggleStickyNotes(event.currentTarget);
     $('.graph-controls', this.root).addEventListener('input', e => this.controlInput(e.target));
     $('.graph-folder-bar', this.root).addEventListener('change', e => {
       if (e.target.matches('select')) this.switchBoard('bm:' + e.target.value);
     });
     $('.graph-search input', this.root).addEventListener('input', () => this.renderInspector());
+    this.refreshTimer = setInterval(() => {
+      if (!document.hidden && this.view?.kind !== 'board') this.switchBoard(this.boardId || '', false);
+    }, 60_000);
     await this.switchBoard(this.boardId || '');
   }
 
   close() {
     clearTimeout(this.filterTimer);
+    clearInterval(this.refreshTimer);
     this.root?.remove();
     this.canvas?.destroy();
     this.root = this.canvas = this.view = null;
@@ -131,7 +136,7 @@ class SiteGraphPanel {
     const selected = this.controlSection;
     const kind = this.view.kind;
     const relevant = kind === 'auto' ? SITE_GRAPH_CONTROLS.Filters.filter(([key]) => key !== 'learned')
-      : kind === 'bookmarks' ? SITE_GRAPH_CONTROLS.Filters.filter(([key]) => ['days', 'minStrength', 'learned'].includes(key))
+      : kind === 'bookmarks' ? SITE_GRAPH_CONTROLS.Filters.filter(([key]) => ['days', 'minStrength', 'learned', 'collections'].includes(key))
       : SITE_GRAPH_CONTROLS.Filters.filter(([key]) => ['groupBy', 'tightness'].includes(key));
     const fields = selected === 'Filters' ? relevant : SITE_GRAPH_CONTROLS[selected];
     controls.innerHTML = `<nav class="graph-control-tabs" aria-label="Control sections">${Object.keys(SITE_GRAPH_CONTROLS).map(section => `<button data-control-section="${section}" aria-pressed="${section === selected}">${section}</button>`).join('')}</nav>
@@ -331,7 +336,7 @@ class SiteGraphPanel {
   explain() {
     const content = this.view.kind === 'bookmarks'
       ? '<b>Bookmark connections</b><p>Squares are folders. Solid lines show where bookmarks and subfolders are saved. Dotted lines show related sites. Change a bookmark from its node menu or the Bookmark Library.</p>'
-      : '<b>Learning stays on this device</b><p>Nexio records site origins, topic scores, and repeated co-use, tab switches or same-tab moves. It skips Incognito, Google-session tabs, and local addresses. It uses page titles to infer topics and discards the raw titles.</p><p>Clearing browsing history also clears learned connections. Graph tabs you create stay saved.</p>';
+      : '<b>Learning stays on this device</b><p>Nexio learns from tab use, split view, topics, and saved collections. Dotted lines in Auto suggest a connection through shared neighbors. Old signals fade as your browsing changes.</p><p>Incognito, Google-session tabs, and local addresses are skipped. Nexio keeps topic scores and discards raw page titles. Clearing browsing history clears learned connections. Graph tabs you create stay saved.</p>';
     popover($('[data-graph=options]', this.root), `<div class="graph-explain">${content}</div>`, { align: 'left' });
   }
 }
@@ -364,6 +369,13 @@ function reportSiteGraphVisit(tab, mode = 'active') {
   }
   if (!tab.ready || !tab.view || !/^https?:/i.test(tab.url) || tab.error) return;
   try { api.siteGraph.visit(tab.view.getWebContentsId(), mode); } catch { /* Guest may have just closed. */ }
+}
+
+function reportSiteGraphSplit() {
+  if (!nxSplit || !document.body.classList.contains('split-on')) return;
+  const { a, b } = nxSplit;
+  if ([a, b].some(tab => !tab.ready || !tab.view || tab.loading || tab.error || tab.incognito || tab.google || tab.internal)) return;
+  try { api.siteGraph.split(a.view.getWebContentsId(), b.view.getWebContentsId()); } catch { /* A pane may have just closed. */ }
 }
 
 api.on('site-graph:changed', () => { if (siteGraphPanel.root) siteGraphPanel.switchBoard(siteGraphPanel.boardId || '', false); });

@@ -12,11 +12,19 @@ const SOURCE = fs.readFileSync(path.join(__dirname, '..', 'src', 'fx.js'), 'utf8
 
 function world({ splash = true, idleCallback = true } = {}) {
   let now = 0, rafQueue = [], idleQueue = [];
+  const listeners = new Map(), points = [];
   const canvas = {
     width: 0, height: 0, clientWidth: 800, clientHeight: 500, isConnected: true,
-    parentElement: { addEventListener() { } },
-    getBoundingClientRect: () => ({ left: 0, top: 0 }),
-    getContext() { return { setTransform() { }, canvas }; }
+    parentElement: { addEventListener(name, callback) { listeners.set(name, callback); } },
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 1000, height: 625 }),
+    getContext() {
+      return {
+        canvas, setTransform() { }, beginPath() { }, stroke() { },
+        clearRect() { points.length = 0; },
+        moveTo(x, y) { points.push([x, y]); },
+        lineTo(x, y) { points.push([x, y]); }
+      };
+    }
   };
   const doc = {
     hidden: false,
@@ -25,7 +33,7 @@ function world({ splash = true, idleCallback = true } = {}) {
     body: { classList: { contains: () => false } }
   };
   const ctx = {
-    document: doc, devicePixelRatio: 1, Math, Object, Array, Promise, console,
+    document: doc, devicePixelRatio: 1, Math, Object, Array, Promise, console, AbortController,
     performance: { now: () => now },
     requestAnimationFrame: f => { rafQueue.push(f); return rafQueue.length; },
     cancelAnimationFrame: () => { },
@@ -38,7 +46,8 @@ function world({ splash = true, idleCallback = true } = {}) {
   vm.createContext(ctx);
   vm.runInContext(SOURCE + '\nthis.FX = FX;', ctx);
   return {
-    FX: ctx.FX, canvas, doc,
+    FX: ctx.FX, canvas, doc, points,
+    movePointer(x, y) { listeners.get('mousemove')?.({ clientX: x, clientY: y }); },
     advance(ms, step = 16) { // run animation frames for ms of wall time
       for (let end = now + ms; now < end;) {
         now += step;
@@ -50,6 +59,27 @@ function world({ splash = true, idleCallback = true } = {}) {
     spend(ms) { now += ms; } // a scene "taking" ms of CPU
   };
 }
+
+test('geometric scenes span the canvas, animate at rest and respond lightly to the pointer', () => {
+  for (const scene of ['harmonograph', 'torus']) {
+    const still = world({ splash: false }), pointed = world({ splash: false });
+    for (const w of [still, pointed]) {
+      w.FX.startLive(w.canvas, scene);
+      w.advance(2200);
+    }
+    const initial = still.points[0];
+    pointed.movePointer(940, 570);
+    still.advance(720);
+    pointed.advance(720);
+    assert.notDeepEqual(still.points[0], initial, scene + ' animates with no input');
+    assert.ok(still.points.some(([x]) => x < 130) && still.points.some(([x]) => x > 670));
+    assert.ok(still.points.some(([, y]) => y < 75) && still.points.some(([, y]) => y > 425));
+    assert.ok(still.points.some(([x, y]) => x > 300 && x < 500 && (y < 110 || y > 390)));
+    const dx = pointed.points[0][0] - still.points[0][0];
+    const dy = pointed.points[0][1] - still.points[0][1];
+    assert.ok(Math.hypot(dx, dy) > 2 && Math.hypot(dx, dy) < 40, scene + ' follows the pointer modestly');
+  }
+});
 
 test('draws one frame at once, then waits for the intro to go and things to calm down', () => {
   const w = world();

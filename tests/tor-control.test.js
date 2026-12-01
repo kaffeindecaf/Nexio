@@ -37,7 +37,7 @@ async function fakeController(t, valid) {
         socket.write('250 OK\r\n');
       } else if (authenticated && line === 'GETINFO status/bootstrap-phase net/listeners/socks') {
         socket.write('250-status/bootstrap-phase=NOTICE BOOTSTRAP PROGRESS=100 TAG=done\r\n' +
-          '250-net/listeners/socks="127.0.0.1:44099"\r\n250 OK\r\n');
+          '250-net/listeners/socks="127.0.0.1:44099" "127.0.0.1:44100"\r\n250 OK\r\n');
       } else {
         socket.end('515 Bad authentication\r\n');
       }
@@ -57,9 +57,9 @@ async function fakeController(t, valid) {
   return { read: () => readTorStatus(portFile, cookieFile), authenticated: () => authenticated };
 }
 
-test('Tor readiness uses the authenticated control port and reported SOCKS listener', async t => {
+test('Tor readiness uses the authenticated control port and reported SOCKS listeners', async t => {
   const control = await fakeController(t, true);
-  assert.deepEqual(await control.read(), { progress: 100, socksPort: 44099 });
+  assert.deepEqual(await control.read(), { progress: 100, socksPorts: [44099, 44100] });
   assert.equal(control.authenticated(), true);
 });
 

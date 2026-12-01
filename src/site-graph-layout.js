@@ -8,16 +8,16 @@ const SITE_GRAPH_COLORS = { teal: '#49c9b5', lilac: '#bc96ed', amber: '#e3ae64',
 // Filters run in the main process (lib/site-graph.js viewOptions clamps them);
 // display and force settings only affect drawing here.
 const SITE_GRAPH_DEFAULTS = {
-  days: 60, minStrength: 0, orphans: false, bookmarks: true, learned: true, maxSites: 70, linksPerSite: 5, groupBy: 'community', tightness: 1,
+  days: 60, minStrength: 0, orphans: false, bookmarks: true, collections: true, learned: true, maxSites: 70, linksPerSite: 5, groupBy: 'community', tightness: 1,
   nodeSize: 1, sizeByUsage: true, linkThickness: 1, textFade: .7, halos: true, animate: true,
   center: .5, repel: 1, linkForce: 1, linkDistance: 1
 };
-const SITE_GRAPH_SERVER_KEYS = ['days', 'minStrength', 'orphans', 'bookmarks', 'learned', 'maxSites', 'linksPerSite', 'groupBy', 'tightness'];
+const SITE_GRAPH_SERVER_KEYS = ['days', 'minStrength', 'orphans', 'bookmarks', 'collections', 'learned', 'maxSites', 'linksPerSite', 'groupBy', 'tightness'];
 const SITE_GRAPH_CONTROLS = {
   Filters: [
     ['days', 'Recent activity', 1, 60, 1, ' days'], ['minStrength', 'Minimum link strength', 0, 1, .05],
     ['maxSites', 'Maximum sites', 10, 120, 1], ['linksPerSite', 'Connections per site', 1, 12, 1],
-    ['orphans', 'Show unconnected sites'], ['bookmarks', 'Use bookmark folders to suggest links'], ['learned', 'Show learned links in bookmark graphs'],
+    ['orphans', 'Show unconnected sites'], ['bookmarks', 'Use bookmark folders to suggest links'], ['collections', 'Use workspaces and reading topics'], ['learned', 'Show learned links in bookmark graphs'],
     ['groupBy', 'Group by', [['community', 'Relationships'], ['topic', 'Topic'], ['folder', 'Bookmark folder']]], ['tightness', 'Community resolution', .3, 3, .1]
   ],
   Display: [
@@ -491,7 +491,7 @@ class SiteGraphCanvas {
       g.globalAlpha = matches ? (matches.has(link.a) && matches.has(link.b) ? .5 : .07) : lit ? .92 : (.24 + strength * .3) * (1 - fade * .72);
       g.strokeStyle = lit ? theme.accent : same ? colors.get(link.a) : theme.ink;
       g.lineWidth = (.55 + strength * 1.3) * p.linkThickness * scale * (lit ? 1.45 : 1);
-      g.setLineDash(link.kind === 'learned' ? [4 * scale, 4 * scale] : []);
+      g.setLineDash(link.kind === 'inferred' ? [1.5 * scale, 4 * scale] : link.kind === 'learned' ? [4 * scale, 4 * scale] : []);
       g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke();
     }
     g.setLineDash([]);

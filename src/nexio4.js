@@ -80,6 +80,7 @@ function nxSplitWith(other) {
   if (other.sleeping) wakeTab(other);
   nxSplit = { a, b: other, ratio: .5 };
   nxLayoutSplit();
+  reportSiteGraphSplit();
   toast('Split view on — drag the divider to resize', 'ok');
 }
 function nxEndSplit() { nxSplit = null; nxLayoutSplit(); }

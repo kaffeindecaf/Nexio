@@ -18,7 +18,95 @@ const FX = (() => {
   }
 
   /* ---------------------------------------------------------------- live wallpapers */
+  function geometryPointer(state, mouse, w, h) {
+    const x = mouse.on ? Math.max(-1, Math.min(1, mouse.x / w * 2 - 1)) : 0;
+    const y = mouse.on ? Math.max(-1, Math.min(1, mouse.y / h * 2 - 1)) : 0;
+    state.x = (state.x || 0) * .9 + x * .1;
+    state.y = (state.y || 0) * .9 + y * .1;
+    return state;
+  }
+
   const SCENES = {
+    harmonograph(state, g, w, h, t, mouse) {
+      g.clearRect(0, 0, w, h);
+      const pointer = geometryPointer(state, mouse, w, h);
+      const color = rgb(), phase = t / 8200;
+      const radius = Math.min(w * .27, h * .61);
+      g.lineWidth = 1;
+      const shapes = [
+        { x: .14, y: .70, size: 1, angle: -.32, ink: .24 },
+        { x: .52, y: .13, size: .75, angle: .23, ink: .15 },
+        { x: .89, y: .56, size: 1.05, angle: .38, ink: .23 }
+      ];
+      for (const [index, shape] of shapes.entries()) {
+        const drift = index === 1 ? -11 : 17;
+        const cx = w * shape.x + pointer.x * drift;
+        const cy = h * shape.y + pointer.y * drift;
+        const turn = shape.angle + Math.sin(phase + index) * .16 + pointer.x * .06;
+        const cos = Math.cos(turn), sin = Math.sin(turn);
+        for (let strand = 0; strand < 3; strand++) {
+          g.strokeStyle = `rgba(${color}, ${shape.ink - strand * .039})`;
+          g.beginPath();
+          for (let i = 0; i <= 260; i++) {
+            const a = i / 260 * Math.PI * 8;
+            const r = radius * shape.size * Math.exp(-i / 540);
+            const x = r * Math.sin(a + phase * .65 + index + strand * .23);
+            const y = r * .62 * Math.sin(a * 1.5 - phase * .38 + strand * .14);
+            const px = cx + x * cos - y * sin;
+            const py = cy + x * sin + y * cos;
+            if (i === 0) g.moveTo(px, py);
+            else g.lineTo(px, py);
+          }
+          g.stroke();
+        }
+      }
+    },
+    torus(state, g, w, h, t, mouse) {
+      g.clearRect(0, 0, w, h);
+      const pointer = geometryPointer(state, mouse, w, h);
+      const color = rgb(), angle = t / 6200;
+      const scale = Math.min(w * .18, h * .45);
+      const meshes = [
+        { x: .12, y: .23, size: 1, roll: -.55, ink: .24 },
+        { x: .43, y: .93, size: .77, roll: .31, ink: .14 },
+        { x: .84, y: .63, size: 1.13, roll: .62, ink: .22 }
+      ];
+      g.lineWidth = 1;
+      for (const [index, mesh] of meshes.entries()) {
+        const turn = angle * (index === 1 ? -.6 : 1);
+        const pitch = .76 + .25 * Math.sin(angle + index) + pointer.y * .09;
+        const roll = mesh.roll + Math.sin(angle * .62 + index) * .2 + pointer.x * .09;
+        const pitchCos = Math.cos(pitch), pitchSin = Math.sin(pitch);
+        const rollCos = Math.cos(roll), rollSin = Math.sin(roll);
+        const drift = index === 1 ? -12 : 18;
+        const cx = w * mesh.x + pointer.x * drift;
+        const cy = h * mesh.y + pointer.y * drift;
+        function drawLine(fixed, meridian) {
+          g.beginPath();
+          for (let i = 0; i <= 52; i++) {
+            const a = i / 52 * 2 * Math.PI;
+            const u = (meridian ? fixed : a) + turn;
+            const v = meridian ? a : fixed;
+            const ring = 1 + .43 * Math.cos(v);
+            const horizontal = ring * Math.cos(u);
+            const vertical = ring * Math.sin(u);
+            const depth = .43 * Math.sin(v);
+            const perspective = 3 / (3 + vertical * pitchSin + depth * pitchCos);
+            const x = scale * mesh.size * horizontal * perspective;
+            const y = scale * mesh.size * (vertical * pitchCos - depth * pitchSin) * perspective;
+            const px = cx + x * rollCos - y * rollSin;
+            const py = cy + x * rollSin + y * rollCos;
+            if (i === 0) g.moveTo(px, py);
+            else g.lineTo(px, py);
+          }
+          g.stroke();
+        }
+        g.strokeStyle = `rgba(${color}, ${mesh.ink})`;
+        for (let i = 0; i < 5; i++) drawLine(i * 2 * Math.PI / 5, false);
+        g.strokeStyle = `rgba(${color}, ${mesh.ink * .78})`;
+        for (let i = 0; i < 12; i++) drawLine(i * Math.PI / 6, true);
+      }
+    },
     constellation(state, g, w, h, t, mouse) {
       if (!state.p) state.p = Array.from({ length: Math.round(w * h / 16000) + 30 }, () => ({ x: rnd(0, w), y: rnd(0, h), vx: rnd(-.25, .25), vy: rnd(-.25, .25), r: rnd(1, 2.2) }));
       const c = rgb();
@@ -148,15 +236,22 @@ const FX = (() => {
     }
     return now >= calmAt;
   }
-  function stopLive() { if (live) { cancelAnimationFrame(live.raf); live.ro.disconnect(); live = null; } }
+  function stopLive() { if (live) { cancelAnimationFrame(live.raf); live.ro.disconnect(); live.events.abort(); live = null; } }
   function startLive(canvas, kind) {
     stopLive();
     if (!SCENES[kind]) return;
     const state = {}, mouse = { x: 0, y: 0, on: false };
     const host = canvas.parentElement;
-    const onMove = e => { const r = canvas.getBoundingClientRect(); mouse.x = e.clientX - r.left; mouse.y = e.clientY - r.top; mouse.on = true; };
-    host.addEventListener('mousemove', onMove, { passive: true });
-    host.addEventListener('mouseleave', () => { mouse.on = false; });
+    const onMove = e => {
+      const r = canvas.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      mouse.x = (e.clientX - r.left) * canvas.clientWidth / r.width;
+      mouse.y = (e.clientY - r.top) * canvas.clientHeight / r.height;
+      mouse.on = true;
+    };
+    const events = new AbortController();
+    host.addEventListener('mousemove', onMove, { passive: true, signal: events.signal });
+    host.addEventListener('mouseleave', () => { mouse.on = false; }, { signal: events.signal });
     const ro = new ResizeObserver(() => { for (const k in state) delete state[k]; });
     ro.observe(canvas);
     // Quality steps: 30 fps at 1x, then half resolution (soft backgrounds barely change), then 15 fps.
@@ -180,7 +275,7 @@ const FX = (() => {
       if (performance.now() - t0 > 8 || late) slow++;
       if (++seen >= 60) { if (slow > 20 && step < STEPS.length - 1) { step++; for (const k in state) delete state[k]; } seen = slow = 0; }
     };
-    live = { raf: requestAnimationFrame(frame), ro };
+    live = { raf: requestAnimationFrame(frame), ro, events };
   }
 
   /* ---------------------------------------------------------------- logo-shaped particle targets */

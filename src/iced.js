@@ -85,7 +85,7 @@ function nxIcedGrain(grain) {
 
 /* ------------------------------------------------------------ apply */
 let nxMaterial = { material: 'solid', supported: false };
-let nxMaterialAsked = null;
+let nxMaterialRequest = null;
 
 function nxIcedApply() {
   const s = S.settings;
@@ -106,29 +106,32 @@ function nxIcedApply() {
   root.setProperty('--mat-tint', frost(s.matTint || 72) + '%');
   // the window itself: Windows draws mica/acrylic in ITS light/dark mode, not the theme's.
   // A dark theme over a light backdrop (or the other way round) looks washed out, so cover more of it.
-  const material = nxMaterialFor(s);
+  const { material } = nxMaterial;
   let body = material === 'mica' ? frost(s.matTintMica ?? 45) : frost(s.matTint || 72);
   if (nxMaterial.osDark !== undefined && nxMaterial.osDark === b.classList.contains('light')) body = Math.max(body, 86);
   root.setProperty('--mat-body-tint', body + '%');
   b.classList.toggle('mat-header', !!look);
   b.classList.toggle('mat-dots', dots > 0);
-  b.classList.toggle('mat-acrylic', s.matPopups !== false && s.perfMode !== 'extreme');
+  b.classList.toggle('mat-window', material !== 'solid');
+  b.classList.toggle('mat-acrylic', s.blur !== 'off' && s.matPopups !== false && s.perfMode !== 'extreme');
+  b.classList.toggle('acrylic-heavy', material === 'acrylic' && s.blur === 'heavy' &&
+    s.perfMode !== 'extreme' && s.matWindow !== 'solid' && s.bgType !== 'color');
   nxIcedGrain(s.perfMode === 'extreme' ? 0 : +(s.matGrain ?? 25));
   // the window material is applied by the main process; ask once per setting change
-  if (api.windowMaterial && nxMaterialAsked !== material) {
-    nxMaterialAsked = material;
-    api.windowMaterial(material).then(st => {
-      const first = nxMaterial.osDark === undefined;
-      nxMaterial = st || nxMaterial;
-      b.classList.toggle('mat-window', nxMaterial.material !== 'solid');
-      if (first && st && st.osDark !== undefined) nxIcedApply(); // now we know the Windows mode
-    }).catch(() => { });
+  const { matWindow, blur, perfMode, bgType, bgScope } = s;
+  const appearance = { matWindow, blur, perfMode, bgType, bgScope };
+  const key = JSON.stringify(appearance);
+  if (nxMaterialRequest?.key !== key) {
+    const request = { key };
+    nxMaterialRequest = request;
+    api.windowMaterial(appearance).then(st => {
+      if (nxMaterialRequest !== request) return;
+      nxMaterial = st;
+      nxIcedApply();
+    }).catch(() => {
+      if (nxMaterialRequest === request) nxMaterialRequest = null;
+    });
   }
-}
-// Extreme mode keeps the glass but not acrylic's live re-blur: mica is sampled once and costs ~nothing
-function nxMaterialFor(s) {
-  const m = s.matWindow || 'mica';
-  return m === 'acrylic' && s.perfMode === 'extreme' ? 'mica' : m;
 }
 api.on('os-theme', st => { if (st) { nxMaterial.osDark = !!st.osDark; nxIcedApply(); } });
 
@@ -167,19 +170,21 @@ const nxApplyThemeIced = applyTheme;
 applyTheme = function (k) { nxApplyThemeIced(k); setTimeout(nxIcedShine, 60); };
 
 /* ------------------------------------------------------------ settings */
-const nxFrostValue = s => (s.matWindow || 'mica') === 'mica' ? +(s.matTintMica ?? 45) : +(s.matTint || 72);
+const nxMicaFrost = s => s.matWindow !== 'solid' && (s.blur !== 'heavy' || s.perfMode === 'extreme');
+const nxFrostValue = s => nxMicaFrost(s) ? +(s.matTintMica ?? 45) : +(s.matTint || 72);
 const nxRenderSettingsIced = renderSettings;
 renderSettings = function (el) {
   nxRenderSettingsIced(el);
   const ap = $('#sec-appearance', el);
   if (!ap) return;
   const s = S.settings;
+  let nativeBackdrop = nxMaterial.supported;
   const opt = (title, desc, ctl) => `<div class="opt"><div class="ol"><b>${title}</b><small>${desc}</small></div><div class="oc">${ctl}</div></div>`;
   const sel = (id, cur, list) => `<select class="inp" id="${id}">${list.map(([v, l]) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
   const range = (id, min, max, v, unit) => `<input type="range" id="${id}" min="${min}" max="${max}" value="${v}"><span class="rv" id="${id}-v">${v}${unit}</span>`;
   ap.insertAdjacentHTML('beforeend', `<h3 class="mat-h">Glass</h3>` +
-    opt('Window material', 'Mica tints Nexio with your wallpaper and costs almost nothing. Acrylic blurs the windows behind it live, which uses more GPU.',
-      sel('mat-win', s.matWindow || 'mica', [['solid', 'Solid'], ['acrylic', 'Acrylic'], ['mica', 'Mica']])) +
+    opt('Window material', 'Adaptive uses Mica with Light or Off and live acrylic with Heavy. A solid color across Nexio takes priority.',
+      sel('mat-win', s.matWindow === 'solid' ? 'solid' : 'mica', [['solid', 'Solid'], ['mica', 'Adaptive']])) +
     opt('Frost', 'How much of the theme color covers the glass. Mica and acrylic each keep their own.', range('mat-tint', 20, 95, nxFrostValue(s), '%')) +
     opt('Glass menus and dialogs', 'Menus, dialogs, toasts and the address bar dropdown blur what’s behind them.',
       `<label class="switch"><input type="checkbox" id="mat-pop" ${s.matPopups !== false ? 'checked' : ''}><b></b></label>`) +
@@ -188,25 +193,40 @@ renderSettings = function (el) {
       sel('mat-pat', s.matPattern || 'theme', [['theme', 'Theme default'], ['dots', 'Dots'], ['off', 'Off']])));
   const save = () => { saveSettings(); applySettings(); };
   const frostSync = () => {
-    const v = nxFrostValue(s), r = $('#mat-tint', el);
+    const v = nativeBackdrop ? nxFrostValue(s) : +(s.matTint || 72), r = $('#mat-tint', el);
     r.value = v; $('#mat-tint-v', el).textContent = v + '%';
-    r.closest('.opt').querySelector('b').textContent = (s.matWindow || 'mica') === 'mica' ? 'Frost (mica)' : 'Frost';
+    const frost = r.closest('.opt');
+    frost.querySelector('b').textContent = !nativeBackdrop ? 'Menu and dialog frost' : nxMicaFrost(s) ? 'Frost (Mica)' : 'Frost';
+    frost.querySelector('small').textContent = nativeBackdrop ? 'How much of the theme color covers the glass. Mica and acrylic each keep their own.' : 'Adjust the tint of in-app glass.';
   };
-  frostSync();
+  const materialSync = () => {
+    const input = $('#mat-win', el);
+    if (!input) return;
+    const acrylic = $('[data-key="blur"]', el);
+    $('option[value="heavy"]', acrylic).disabled = !nativeBackdrop;
+    acrylic.value = !nativeBackdrop && s.blur === 'heavy' ? 'light' : s.blur;
+    input.disabled = !nativeBackdrop;
+    input.value = nativeBackdrop && s.matWindow !== 'solid' ? 'mica' : 'solid';
+    input.closest('.opt').querySelector('small').textContent = nativeBackdrop
+      ? 'Adaptive uses Mica with Light or Off and live acrylic with Heavy. A solid color across Nexio takes priority.'
+      : 'Desktop backdrops require Windows 11 22H2 or newer. In-app glass remains available.';
+    frostSync();
+  };
+  materialSync();
+  $('[data-key="blur"]', el).addEventListener('change', frostSync);
   $('#mat-win', el).onchange = e => { s.matWindow = e.target.value; frostSync(); save(); };
   $('#mat-tint', el).oninput = e => {
     const v = +e.target.value;
-    if ((s.matWindow || 'mica') === 'mica') s.matTintMica = v; else s.matTint = v;
+    if (nativeBackdrop && nxMicaFrost(s)) s.matTintMica = v; else s.matTint = v;
     $('#mat-tint-v', el).textContent = v + '%';
     save();
   };
   $('#mat-pop', el).onchange = e => { s.matPopups = e.target.checked; save(); };
   $('#mat-grain', el).oninput = e => { s.matGrain = +e.target.value; $('#mat-grain-v', el).textContent = s.matGrain + '%'; save(); };
   $('#mat-pat', el).onchange = e => { s.matPattern = e.target.value; save(); if (active && active.internal === 'newtab') renderInternal('newtab'); };
-  if (api.windowMaterial) api.windowMaterial().then(st => {
-    if (st && !st.supported) {
-      const w = $('#mat-win', el); w.disabled = true;
-      w.closest('.opt').querySelector('small').textContent = 'Needs Windows 11 22H2 or newer. Menus and dialogs can still be glass.';
-    }
+  api.windowMaterial().then(st => {
+    if (!st || !ap.isConnected) return;
+    nativeBackdrop = st.supported;
+    materialSync();
   }).catch(() => { });
 };

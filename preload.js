@@ -9,15 +9,20 @@ contextBridge.exposeInMainWorld('emi', {
   storeGet: () => inv('store:get'),
   siteGraph: {
     visit: (id, mode) => ipcRenderer.send('site-graph:visit', id, mode),
+    split: (first, second) => ipcRenderer.send('site-graph:split', first, second),
     view: (board, options) => inv('site-graph:view', board, options),
     edit: (board, action, option, options) => inv('site-graph:edit', board, action, option, options)
   },
+  notebook: {
+    list: () => inv('notebook:list'),
+    edit: (action, change) => inv('notebook:edit', action, change)
+  },
   storeSet: (k, v) => ipcRenderer.send('store:set', k, v),
   win: (a, fade) => ipcRenderer.send('win', a, fade),
-  windowAcrylic: enabled => inv('win:acrylic', enabled),
   proxyStartup: () => inv('proxy:startup'),
   setProxy: cfg => inv('proxy:set', cfg),
   torAvailable: () => inv('tor:available'),
+  cancelTor: () => inv('tor:cancel'),
   checkIp: () => inv('net:ip'),
   allowThreat: host => ipcRenderer.send('net:allow-threat', host),
   preconnect: (url, incognito) => ipcRenderer.send('net:preconnect', url, !!incognito),
@@ -43,7 +48,7 @@ contextBridge.exposeInMainWorld('emi', {
   siteClear: (origin, id) => inv('site:clear', origin, id),
   metrics: ids => inv('app:metrics', ids),
   systemMemory: () => inv('app:memory'),
-  windowMaterial: choice => inv('win:material', choice),
+  windowMaterial: appearance => inv('win:material', appearance),
   pageSource: (url, incognito) => inv('page:source', url, !!incognito),
   openPdfs: () => inv('file:open-pdfs'),
   saveFile: (name, text) => inv('file:save', name, text),

@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { newGraph, newContext, recordVisit, graphView, editGraph } = require('../lib/site-graph');
+const { newGraph, newContext, recordVisit, recordSplit, graphView, editGraph } = require('../lib/site-graph');
 
 const START = Date.UTC(2026, 10, 30);
 const MINUTE = 60_000;
@@ -56,18 +56,20 @@ test('uses bookmark folders as optional evidence and projects learned links acro
   assert.ok(graphView(graph, 'bm:', START + 70_000, { minStrength: 1 }, { folders, entries }).links.every(link => link.kind === 'tree'));
 });
 
-test('needs repeated independent co-use windows and ignores local addresses', () => {
+test('links two independent foreground co-use windows and ignores background opens and local addresses', () => {
   const graph = newGraph();
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 2; i++) {
     const context = newContext();
-    const at = START + i * 30 * MINUTE;
-    recordVisit(graph, context, 'https://alpha.example/path?token=secret', 'UniqueSecretTitle', 'open', at);
-    recordVisit(graph, context, 'https://beta.example/', 'Other title', 'open', at + 3_000);
+    const at = START + i * 7 * MINUTE;
+    recordVisit(graph, context, 'https://alpha.example/path?token=secret', 'UniqueSecretTitle', 'active', at);
+    recordVisit(graph, context, 'https://beta.example/', 'Other title', 'active', at + 1_000);
+    recordVisit(graph, context, 'https://background.example/', 'Background', 'open', at + 2_000);
     recordVisit(graph, context, 'http://127.0.0.1:5000/', 'Local', 'open', at + 4_000);
+    recordVisit(graph, context, 'http://host.home.arpa./', 'Local host', 'open', at + 4_000);
     const view = graphView(graph, '', at + 5_000);
-    assert.equal(view.links.length, i === 2 ? 1 : 0);
+    assert.equal(view.links.length, i);
   }
-  assert.deepEqual(Object.keys(graph.sites), ['alpha.example', 'beta.example']);
+  assert.deepEqual(Object.keys(graph.sites), ['alpha.example', 'beta.example', 'background.example']);
   assert.doesNotMatch(JSON.stringify(graph), /secret|UniqueSecretTitle|\/path/);
 });
 
@@ -82,16 +84,14 @@ test('counts switches between tabs, ignores rapid repeats and does not count sam
   assert.equal(graphView(graph, '', START + 24_000).links.length, 0);
   recordVisit(graph, state, b, '', 'active', START + 26_000, 0);
   recordVisit(graph, state, a, '', 'active', START + 43_000, 1);
-  assert.match(graphView(graph, '', START + 44_000).links[0].reason, /3 tab switches/);
+  assert.match(graphView(graph, '', START + 44_000).links[0].reason, /2 tab switches/);
 });
 
-test('recognizes similar topics across independent sessions and labels a five-site cluster', () => {
+test('recognizes strong topics on first use and labels a five-site cluster', () => {
   const graph = newGraph();
   const sites = ['coursera', 'quizlet', 'ankiweb', 'khanacademy', 'moodle'];
-  for (let i = 0; i < 3; i++) {
-    sites.forEach((host, j) => recordVisit(graph, newContext(), `https://${host}.example`, '', 'open', START + (i * 50 + j) * MINUTE));
-  }
-  const now = START + 110 * MINUTE;
+  sites.forEach((host, j) => recordVisit(graph, newContext(), `https://${host}.example`, '', 'open', START + j * MINUTE));
+  const now = START + 5 * MINUTE;
   const view = graphView(graph, '', now);
   assert.equal(view.links.length, 10);
   assert.equal(view.groups.length, 1);
@@ -105,6 +105,50 @@ test('recognizes similar topics across independent sessions and labels a five-si
   assert.equal(editGraph(graph, '', 'label-group', { id: hidden.a, title: 'Coursework', color: 'blue' }), '');
   assert.deepEqual(graphView(graph, '', now).groups.map(group => [group.title, group.color]), [['Coursework', 'blue']]);
   assert.equal(graphView(graph, '', now + 70 * 1440 * MINUTE).links.length, 0);
+});
+
+test('uses saved workspace and reading groups without importing unvisited pages or notes', () => {
+  const graph = newGraph();
+  const a = 'https://alpha.example/path', b = 'https://beta.example/other';
+  [a, b].forEach(url => recordVisit(graph, newContext(), url, '', 'open', START));
+  const settings = { workspaces: [{ urls: [a, b, 'https://unvisited.example/'] }],
+    readingList: [{ url: a, topic: 'Project', note: 'Private note' }, { url: b, topic: 'project' }] };
+  const before = JSON.stringify(graph);
+  const view = graphView(graph, '', START, {}, null, settings);
+  assert.equal(view.links[0].reason, 'Same workspace · Same reading topic');
+  assert.equal(view.nodes.length, 2);
+  assert.doesNotMatch(JSON.stringify(view), /Private note|unvisited\.example/);
+  assert.equal(graphView(graph, '', START, { collections: false }, null, settings).links.length, 0);
+  assert.equal(JSON.stringify(graph), before);
+});
+
+test('infers subdued bridges through two separate split view neighbors and respects hidden links', () => {
+  const graph = newGraph();
+  const page = name => ({ url: `https://${name}.example/path?private=1`, title: 'Private title' });
+  for (const neighbor of ['one', 'two']) {
+    recordSplit(graph, page('alpha'), page(neighbor), START);
+    recordSplit(graph, page('beta'), page(neighbor), START);
+  }
+  const view = graphView(graph, '', START);
+  const bridge = view.links.find(link => link.kind === 'inferred' && link.id.includes('alpha'));
+  assert.match(bridge.reason, /one\.example and two\.example/);
+  assert.ok(bridge.strength < view.links.find(link => link.reason === 'Used in split view').strength);
+  assert.doesNotMatch(JSON.stringify(graph), /Private title|private=1/);
+  editGraph(graph, '', 'remove-link', { id: bridge.id });
+  assert.ok(!graphView(graph, '', START).links.some(link => link.id === bridge.id));
+  editGraph(graph, '', 'learning', { enabled: false });
+  assert.equal(recordSplit(graph, page('alpha'), page('new'), START), false);
+});
+
+test('one fresh use does not restore the full weight of stale repeated evidence', () => {
+  const graph = newGraph();
+  const a = { url: 'https://alpha.example/' }, b = { url: 'https://beta.example/' };
+  for (let i = 0; i < 5; i++) recordSplit(graph, a, b, START + i * 7 * MINUTE);
+  const strong = graphView(graph, '', START + 30 * MINUTE).links[0].strength;
+  const later = START + 45 * 1440 * MINUTE;
+  assert.equal(graphView(graph, '', later).links.length, 0);
+  recordSplit(graph, a, b, later);
+  assert.ok(graphView(graph, '', later).links[0].strength < strong - .15);
 });
 
 test('manual graphs survive history clearing and reject invalid addresses, duplicate nodes and self-links', () => {

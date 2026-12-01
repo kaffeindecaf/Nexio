@@ -59,6 +59,7 @@ Open **Settings → Browser proxy** to configure Tor or a custom proxy. The Tor 
 | Work across many tabs | Pin, group, search, or sleep tabs. Drag a tab into another Nexio window. |
 | Read and review | Open local and web PDFs, switch to reader mode, or open the reading list with `Ctrl+Shift+L` to search saved pages, add study notes, and schedule reviews. |
 | Resume a class or project | Open Workspaces with `Ctrl+Shift+Y`. Link a saved workspace to a reading-list topic to see its sources and notes, copy source links, and choose which tabs load when you reopen it. |
+| Keep notes beside your work | Open **Notes** from the new-tab page, Bookmark Library, or Site Graph. The shared notepad saves separate tabs, bold and underlined text, and links. Adjust opacity or hide it when you need more space. |
 | Capture and inspect | Use the screenshot editor, source viewer, or responsive viewport with phone, tablet, desktop, and custom sizes. |
 | Work with JSON | Open **JSON scratchpad** from the Dev kit (`Ctrl+Shift+D`) or the command palette to validate, format, minify, and copy JSON locally. |
 | Stay focused | Start a focus session, snooze tabs, or use the task manager to inspect memory and CPU. |

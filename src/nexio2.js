@@ -14,7 +14,7 @@ Object.assign(I, {
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'
 });
 PAGES.passwords = { title: 'Passwords', icon: 'key' };
-Object.assign(DEFAULT_SETTINGS, { passwordManager: true, searchSuggest: false });
+Object.assign(DEFAULT_SETTINGS, { passwordManager: true, passwordAutoFill: false, searchSuggest: false });
 nxAddSection('security', ['passwords', 'key', 'Passwords']);
 
 // GTA 6 inspired "Vice Sunset" theme — neon pink, sunset orange, ocean teal
@@ -235,6 +235,7 @@ async function renderPasswords(el) {
           <div class="btns"><button class="btn" id="pw-regen">${icon('reload')}New</button><button class="btn primary" id="pw-copy-gen">${icon('copy')}Copy</button></div></div>
         <div class="card"><h2>${icon('settings')}Options</h2>
           <div class="opt"><div class="ol"><b>Offer to save &amp; autofill</b><small>Click a login field or press Alt+Down to open the browser’s password menu</small></div><div class="oc"><label class="switch"><input type="checkbox" id="pw-on" ${S.settings.passwordManager !== false ? 'checked' : ''}><b></b></label></div></div>
+          <div class="opt"><div class="ol"><b>One-click autofill</b><small>Fill a single saved account when you click a supported HTTPS login form. Multiple accounts open the picker. Autofill is off in private and Tor tabs.</small></div><div class="oc"><label class="switch"><input type="checkbox" id="pw-auto" aria-label="One-click autofill" ${S.settings.passwordAutoFill === true ? 'checked' : ''} ${S.settings.passwordManager === false ? 'disabled' : ''}><b></b></label></div></div>
           <div class="opt"><div class="ol"><b>PIN lock</b><small>Ask for a PIN before showing or copying passwords</small></div><div class="oc"><button class="btn sm" id="pw-pin-set">${st.hasPin ? 'Change' : 'Set PIN'}</button>${st.hasPin ? `<button class="btn sm danger" id="pw-pin-off">Remove</button>` : ''}</div></div>
           <div class="opt"><div class="ol"><b>Import</b><small>CSV exported from Chrome, Edge, Brave, Opera or Firefox</small></div><div class="oc"><button class="btn sm" id="pw-import">${icon('upload')}Import</button></div></div>
           <div class="opt"><div class="ol"><b>Export</b><small>Unencrypted CSV — keep it safe and delete it after use</small></div><div class="oc"><button class="btn sm" id="pw-export">${icon('download')}Export</button></div></div>
@@ -299,7 +300,13 @@ async function renderPasswords(el) {
   $('#pw-copy-gen', el).onclick = async () => { await api.pw.copyText($('#pw-out', el).textContent); toast('Password copied — clipboard clears in 30 s', 'ok'); };
   gen();
   // options
-  $('#pw-on', el).onchange = e => { S.settings.passwordManager = e.target.checked; saveSettings(); };
+  const autoFill = $('#pw-auto', el);
+  $('#pw-on', el).onchange = e => {
+    S.settings.passwordManager = e.target.checked;
+    autoFill.disabled = !e.target.checked;
+    saveSettings();
+  };
+  autoFill.onchange = e => { S.settings.passwordAutoFill = e.target.checked; saveSettings(); };
   $('#pw-pin-set', el).onclick = async () => {
     const r = await modal(st.hasPin ? 'Change your PIN' : 'Set a PIN (4–12 digits)', [
       { label: 'New PIN', secret: true }, { label: 'Repeat PIN', secret: true }

@@ -273,6 +273,7 @@ function renderBookmarks(el) {
   bookmarkLimit = 100;
   el.innerHTML = `<div class="bookmark-library">
     <header class="library-header"><h1>Bookmarks</h1><div class="library-actions">
+      <button type="button" class="btn" data-library="notes">${icon('notepad')}Notes</button>
       <button type="button" class="btn" data-library="save-tabs">${icon('tabs')}Save open tabs</button>
       <button type="button" class="btn" data-library="new-bookmark">${icon('bookmark')}New bookmark</button>
       <button type="button" class="btn primary" data-library="new-folder">${icon('plus')}New folder</button></div></header>
@@ -407,6 +408,7 @@ function handleBookmarkLibraryClick(e) {
   const selected = [...selectedBookmarks];
   const current = bookmarkFolder(bookmarkFolderId);
   switch (button.dataset.library) {
+    case 'notes': return toggleStickyNotes(button);
     case 'save-tabs': return saveFolderFromTabs(tabs);
     case 'new-folder': return createBookmarkFolder(bookmarkFolderId);
     case 'new-bookmark': return editLibraryBookmark(null, bookmarkFolderId);

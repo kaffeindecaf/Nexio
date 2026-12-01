@@ -27,6 +27,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: node --test tests/passwords.test.js tests/open-arguments.test.js tests/extensions.test.js tests/tor-control.test.js tests/system-memory.test.js tests/site-permissions.test.js tests/proxy-settings.test.js tests/release-metadata.test.js tests/update-check.test.js tests/window-material.test.js tests/session-clear.test.js tests/private-session.test.js tests/adblock-parse.test.js tests/fx-live.test.js tests/bounded-fetch.test.js tests/safe-json.test.js tests/tab-time-machine.test.js tests/json-compare-diff.test.js tests/json-compare.test.js
+      - run: node --test tests/site-graph.test.js tests/notebook.test.js tests/tor-bridges.test.js
       - run: npm run dist
         if: github.ref_type != 'tag'
       - name: Embed the public update key
@@ -69,6 +70,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: node --test tests/passwords.test.js tests/open-arguments.test.js tests/extensions.test.js tests/tor-control.test.js tests/system-memory.test.js tests/site-permissions.test.js tests/proxy-settings.test.js tests/release-metadata.test.js tests/update-check.test.js tests/window-material.test.js tests/session-clear.test.js tests/private-session.test.js tests/adblock-parse.test.js tests/fx-live.test.js tests/bounded-fetch.test.js tests/safe-json.test.js tests/tab-time-machine.test.js tests/json-compare-diff.test.js tests/json-compare.test.js
+      - run: node --test tests/site-graph.test.js tests/notebook.test.js tests/tor-bridges.test.js
       - name: Drop the Windows-only Tor files
         run: |
           rm -rf tor

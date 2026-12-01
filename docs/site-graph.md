@@ -10,7 +10,9 @@ Node size follows recent site usage on a logarithmic scale. Turn off **Size node
 
 ## Learning and storage
 
-Learning starts with new browsing activity. It groups sites by hostname and counts tab switches, repeated same-tab moves, and distinct co-use windows. It combines those signals with topic similarity, related site families, and optional evidence from shared bookmark folders. Scoring downweights incidental connections to popular sites, and the graph keeps the strongest links around each node. Communities use a modularity-based grouping pass. Labels use a shared bookmark folder, topic, or site family when the members support it. Old signals fade, and automatic labels can be edited.
+Learning starts with new browsing activity. A split-view pair or a strong topic match can appear on first use. Repeated foreground tab switches, same-tab moves, and distinct co-use windows establish weaker connections. Loading background tabs alone does not count as co-use. With the corresponding filters enabled, shared bookmark folders, saved workspaces, and reading-list topics can connect sites already observed by the graph.
+
+When two sites share at least two strong behavioral neighbors, Auto can suggest a dotted connection and show its sources in the inspector. Suggestions stay weaker than direct ties and respond to the minimum strength filter. Visits and topic signals fade over time, and new activity adds to the surviving evidence. The open graph refreshes as you browse and periodically reassesses aging connections.
 
 Auto uses regular browser tabs. Incognito, Google-session tabs, local addresses, URL paths, and raw titles are excluded from its saved data. Learned origins, counters, and topic scores stay in the local Nexio profile and may be included in profile backups. You can pause learning or clear its data in Graph options. Clearing browsing history also clears the learned graph. Graph tabs you build yourself keep the addresses and names you enter.
 

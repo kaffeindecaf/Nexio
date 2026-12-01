@@ -24,7 +24,7 @@ async function run() {
     const spki = createHash('sha256').update(publicKey).digest('base64');
     server = https.createServer({ key: fs.readFileSync(key), cert: pem }, (_req, res) => {
       res.writeHead(200, { 'content-type': 'text/html' });
-      res.end('<!doctype html><form action="/login"><input id="u" autocomplete="username"><input type="password" id="p"><button id="go" type="submit">Sign in</button></form>');
+      res.end('<!doctype html><form action="/login" method="post"><input id="u" autocomplete="username"><input type="password" id="p"><button id="go" type="submit">Sign in</button></form>');
     });
     await new Promise((resolve, reject) => {
       server.once('error', reject);
@@ -126,16 +126,48 @@ async function run() {
         [credentialOrigin, { google: true }, 'Google partition']
       ]) {
         const tab = openCredentialTab(url, options);
-        await pressPasswordField(await waitForCredentialView(tab, reason));
-        if (fillPrompt()) throw new Error('Autofill appeared on ' + reason);
+        const view = await waitForCredentialView(tab, reason);
+        await pressPasswordField(view);
+        if (fillPrompt() || await view.executeJavaScript("Boolean(document.querySelector('#p').value)")) {
+          throw new Error('Autofill appeared on ' + reason);
+        }
       }
       if (!(await api.pw.setPin('4321')).ok) throw new Error('Could not set fixture PIN');
       await api.pw.lock();
       activate(credentialFill);
+      const view = await waitForCredentialView(credentialFill, 'vault lock');
+      await view.reload();
       await pressPasswordField(await waitForCredentialView(credentialFill, 'vault lock'));
-      if (fillPrompt()) throw new Error('Autofill appeared while vault was locked');
+      if (fillPrompt() || await view.executeJavaScript("Boolean(document.querySelector('#p').value)")) {
+        throw new Error('Autofill appeared while vault was locked');
+      }
       if (credentialMessages.some(message => message.includes(credentialPassword))) throw new Error('Credential appeared in the guest console');
       console.log('NEXIO-CREDENTIAL-TOUR-END');
+    }
+
+    async function checkOneClick() {
+      S.settings.passwordAutoFill = true;
+      saveSettings();
+      activate(credentialFill);
+      const view = await waitForCredentialView(credentialFill, 'one-click autofill');
+      await new Promise(resolve => setTimeout(resolve, 300));
+      await pressPasswordField(view);
+      const values = await view.executeJavaScript("[document.querySelector('#u').value, document.querySelector('#p').value]");
+      if (values[0] !== 'fixture-user' || values[1] !== credentialPassword || fillPrompt()) {
+        throw new Error('One-click autofill did not fill the single account ' +
+          JSON.stringify({ username: values[0] === 'fixture-user', password: values[1] === credentialPassword, picker: !!fillPrompt() }));
+      }
+    }
+
+    async function checkMultipleAccounts() {
+      await api.pw.add(credentialOrigin, 'second-user', 'SecondFixturePassword');
+      await credentialFill.view.loadURL(credentialOrigin + '/accounts');
+      const view = await waitForCredentialView(credentialFill, 'multiple saved accounts');
+      await pressPasswordField(view);
+      if (fillPrompt()?.querySelector('select').options.length !== 2 ||
+          await view.executeJavaScript("Boolean(document.querySelector('#p').value)")) {
+        throw new Error('Multiple saved accounts did not require a choice');
+      }
     }
 
     const steps = [
@@ -145,6 +177,8 @@ async function run() {
       ['saved', '(' + checkSaved + ')()', 350],
       ['fill', '(' + checkFillPrompt + ')()', 500, false, '#pw-bar.show [data-a="save"]'],
       ['filled', '(' + checkFilled + ')()', 350],
+      ['automatic', '(' + checkOneClick + ')()', 350],
+      ['multiple', '(' + checkMultipleAccounts + ')()', 350],
       ['exclusions', '(' + checkExcluded + ')()', 350]
     ];
 
