@@ -127,15 +127,17 @@ function nxIcedApply() {
   root.setProperty('--dot-ink', L.accentDots ? c.accent : c.text);
   const frost = v => Math.min(95, Math.max(20, +v || 0));
   root.setProperty('--mat-tint', frost(s.matTint || 72) + '%');
-  // the window itself: Windows draws mica/acrylic in ITS light/dark mode, not the theme's.
+  // The operating system draws the backdrop using its own light or dark mode.
   // A dark theme over a light backdrop (or the other way round) looks washed out, so cover more of it.
   const { material } = nxMaterial;
-  let body = material === 'mica' ? frost(s.matTintMica ?? 45) : frost(s.matTint || 72);
+  const macGlass = material === 'vibrancy';
+  let body = material === 'mica' || macGlass ? frost(s.matTintMica ?? 45) : frost(s.matTint || 72);
   if (nxMaterial.osDark !== undefined && nxMaterial.osDark === b.classList.contains('light')) body = Math.max(body, 86);
   root.setProperty('--mat-body-tint', body + '%');
   b.classList.toggle('mat-header', !!look);
   b.classList.toggle('mat-dots', dots > 0);
   b.classList.toggle('mat-window', material !== 'solid');
+  b.classList.toggle('mac-glass', macGlass);
   const lightGlass = nxMaterial.lightGlass && s.win10Glass === true && s.perfMode !== 'extreme' && !b.classList.contains('has-bg');
   b.classList.toggle('win10-glass', !!lightGlass);
   if (lightGlass && !nxLightGlassSample) nxLightGlassSample = nxBuildLightGlassSample().catch(() => {});
@@ -196,7 +198,8 @@ const nxApplyThemeIced = applyTheme;
 applyTheme = function (k) { nxApplyThemeIced(k); setTimeout(nxIcedShine, 60); };
 
 /* ------------------------------------------------------------ settings */
-const nxMicaFrost = s => s.matWindow !== 'solid' && (s.blur !== 'heavy' || s.perfMode === 'extreme');
+const nxMacMaterial = navigator.platform.startsWith('Mac');
+const nxMicaFrost = s => s.matWindow !== 'solid' && (nxMacMaterial || s.blur !== 'heavy' || s.perfMode === 'extreme');
 const nxFrostValue = s => nxMicaFrost(s) ? +(s.matTintMica ?? 45) : +(s.matTint || 72);
 const nxRenderSettingsIced = renderSettings;
 renderSettings = function (el) {
@@ -224,18 +227,22 @@ renderSettings = function (el) {
     const v = nativeBackdrop ? nxFrostValue(s) : +(s.matTint || 72), r = $('#mat-tint', el);
     r.value = v; $('#mat-tint-v', el).textContent = v + '%';
     const frost = r.closest('.opt');
-    frost.querySelector('b').textContent = !nativeBackdrop ? 'Menu and dialog frost' : nxMicaFrost(s) ? 'Frost (Mica)' : 'Frost';
-    frost.querySelector('small').textContent = nativeBackdrop ? 'How much of the theme color covers the glass. Mica and acrylic each keep their own.' : 'Adjust the tint of in-app glass.';
+    frost.querySelector('b').textContent = !nativeBackdrop ? 'Menu and dialog frost' : !nxMacMaterial && nxMicaFrost(s) ? 'Frost (Mica)' : 'Frost';
+    frost.querySelector('small').textContent = nxMacMaterial ? 'How much of the theme color covers the window glass.' :
+      nativeBackdrop ? 'How much of the theme color covers the glass. Mica and acrylic each keep their own.' : 'Adjust the tint of in-app glass.';
   };
   const materialSync = () => {
     const input = $('#mat-win', el);
     if (!input) return;
     const acrylic = $('[data-key="blur"]', el);
-    $('option[value="heavy"]', acrylic).disabled = !nativeBackdrop;
-    acrylic.value = !nativeBackdrop && s.blur === 'heavy' ? 'light' : s.blur;
+    const heavyAvailable = nativeBackdrop && !nxMacMaterial;
+    $('option[value="heavy"]', acrylic).disabled = !heavyAvailable;
+    acrylic.value = !heavyAvailable && s.blur === 'heavy' ? 'light' : s.blur;
     input.disabled = !nativeBackdrop;
     input.value = nativeBackdrop && s.matWindow !== 'solid' ? 'mica' : 'solid';
-    input.closest('.opt').querySelector('small').textContent = nativeBackdrop
+    input.closest('.opt').querySelector('small').textContent = nxMacMaterial
+      ? 'Adaptive uses macOS vibrancy and glass search fields. Extreme mode and whole-window colors use a solid backdrop.'
+      : nativeBackdrop
       ? 'Adaptive uses Mica with Light or Off and live acrylic with Heavy. A solid color across Nexio takes priority.'
       : 'Desktop backdrops require Windows 11 22H2 or newer. In-app glass remains available.';
     frostSync();

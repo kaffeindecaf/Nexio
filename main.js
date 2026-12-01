@@ -31,9 +31,10 @@ const { torAttempts } = require('./lib/tor-bridges');
 const { privateSessionLifetime } = require('./lib/private-session');
 
 const APP_NAME = 'Nexio';
-Menu.setApplicationMenu(null);
 const IS_WIN = process.platform === 'win32';
 const IS_LINUX = process.platform === 'linux';
+const IS_MAC = process.platform === 'darwin';
+if (!IS_MAC) Menu.setApplicationMenu(null);
 app.setName(APP_NAME);
 // dev/test runs use a throwaway profile so they never touch the real one
 const DEV_PROFILE = !app.isPackaged && process.env.EMI_PROFILE;
@@ -44,7 +45,7 @@ if (CUSTOM_PROFILE) {
   app.setPath('userData', dir);
   app.setPath('downloads', path.join(dir, 'downloads'));
 }
-app.setAppUserModelId('com.emi.broswer'); // same id as before, so the installer upgrades the old install in place
+if (IS_WIN) app.setAppUserModelId('com.emi.broswer'); // keep the Windows installer identity
 app.enableSandbox();                       // every renderer runs sandboxed
 const DEBUG = !app.isPackaged && !!process.env.EMI_DEBUG;
 const log = (...a) => { if (DEBUG) console.log(...a); };
@@ -326,9 +327,11 @@ function hardenShell(w) {
   const state = () => sendTo(w, 'win-state', { maximized: w.isMaximized(), fullscreen: w.isFullScreen() });
   ['maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen'].forEach(ev => w.on(ev, state));
   // Frameless windows can lose their acrylic/mica after maximize or restore (electron#46753); set it again.
-  ['maximize', 'unmaximize', 'restore'].forEach(ev => w.on(ev, () => {
-    if (!w.isDestroyed()) applyMaterial(w, liveMaterials.get(w) || wantedMaterial(), shellBg());
-  }));
+  if (IS_WIN) {
+    ['maximize', 'unmaximize', 'restore'].forEach(ev => w.on(ev, () => {
+      if (!w.isDestroyed()) applyMaterial(w, liveMaterials.get(w) || wantedMaterial(), shellBg());
+    }));
+  }
   w.webContents.on('did-finish-load', state); // so the maximize/restore icon is right from the start
   const ownerId = w.webContents.id;
   const releasePrivateTabs = () => {
@@ -868,7 +871,8 @@ function bundledTor() {
     path.join(__dirname, 'tor', exe), path.join(__dirname, 'tor', 'tor', exe)
   ];
   if (IS_LINUX) c.push('/usr/bin/tor', '/usr/local/bin/tor', '/usr/sbin/tor'); // use the system Tor package on Linux
-  return c.find(p => { try { return fs.existsSync(p); } catch { return false; } });
+  if (IS_MAC) c.push('/opt/homebrew/bin/tor', '/usr/local/bin/tor');
+  return c.find(p => { try { return fs.statSync(p, { throwIfNoEntry: false })?.isFile(); } catch { return false; } });
 }
 function lyrebird() {
   const exe = IS_WIN ? 'lyrebird.exe' : 'lyrebird';
@@ -877,6 +881,7 @@ function lyrebird() {
     path.join(__dirname, 'tor', 'pluggable_transports', exe)
   ];
   if (IS_LINUX) candidates.push('/usr/bin/lyrebird', '/usr/local/bin/lyrebird');
+  if (IS_MAC) candidates.push('/opt/homebrew/bin/lyrebird', '/usr/local/bin/lyrebird');
   return candidates.find(file => fs.existsSync(file));
 }
 
@@ -895,7 +900,7 @@ async function startTor(mode, bridges, signal) {
   torConfig = config;
   const exe = bundledTor();
   if (!exe) {
-    return { error: IS_LINUX ? 'Install Tor with your package manager and try again. Web requests are blocked.' :
+    return { error: IS_LINUX || IS_MAC ? 'Install Tor with your package manager and try again. Web requests are blocked.' :
       'The Nexio Tor client is missing. Reinstall Nexio or configure a custom proxy. Web requests are blocked.' };
   }
 
@@ -1427,6 +1432,7 @@ handle('app:make-default', () => {
       child.once('exit', code => resolve(code === 0));
     });
   }
+  if (IS_MAC) return shell.openExternal('x-apple.systempreferences:com.apple.Desktop-Settings.extension');
   return true;
 });
 let pendingOpen = urlsFromArgv(process.argv.slice(app.isPackaged ? 1 : 2));
@@ -2251,8 +2257,7 @@ handle('import:html', async () => {
 if (!gotLock) {
   app.quit();
 } else {
-  app.on('second-instance', (_e, argv, cwd) => {
-    const urls = urlsFromArgv(argv.slice(app.isPackaged ? 1 : 2), cwd);
+  const openFromSystem = urls => {
     if (!alive() || win.webContents.isLoadingMainFrame()) {
       pendingOpen.push(...urls);
       if (!alive() && profileWritable) createWindow();
@@ -2261,9 +2266,25 @@ if (!gotLock) {
     if (win.isMinimized()) win.restore();
     win.show(); win.focus();
     for (const url of urls) openTab(url);
-  });
+  };
+  app.on('second-instance', (_e, argv, cwd) => openFromSystem(urlsFromArgv(argv.slice(app.isPackaged ? 1 : 2), cwd)));
+  if (IS_MAC) {
+    for (const [event, scheme] of [['open-url', /^https?:\/\//i], ['open-file', /^\//]]) {
+      app.on(event, (e, value) => {
+        e.preventDefault();
+        if (scheme.test(value)) openFromSystem(urlsFromArgv([value]));
+      });
+    }
+  }
 
   app.whenReady().then(async () => {
+    if (IS_MAC) {
+      Menu.setApplicationMenu(Menu.buildFromTemplate([
+        { role: 'appMenu' },
+        { role: 'editMenu' },
+        { role: 'windowMenu' }
+      ]));
+    }
     try {
       const recovered = !profileLoaded && profileBackups.recover();
       if (!profileLoaded && !recovered && fs.existsSync(DATA_FILE())) throw new Error('The active profile could not be read');

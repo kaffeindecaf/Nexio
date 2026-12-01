@@ -85,6 +85,19 @@ async function probe(existing) {
       if (!ready) await delay(200);
     }
     assert.ok(ready, 'Nexio chrome must finish startup');
+    if (process.platform === 'darwin') {
+      const glass = await evaluate(`(async () => {
+        const appearance = { matWindow: 'mica', blur: 'light', perfMode: 'balanced' };
+        const native = await api.windowMaterial(appearance);
+        const extreme = await api.windowMaterial({ ...appearance, perfMode: 'extreme' });
+        await api.windowMaterial(appearance);
+        const search = document.getElementById('omnibox');
+        return { material: native.material, extreme: extreme.material,
+          glass: document.body.classList.contains('mac-glass'),
+          radius: getComputedStyle(search).borderTopLeftRadius };
+      })()`);
+      assert.deepEqual(glass, { material: 'vibrancy', extreme: 'solid', glass: true, radius: '999px' });
+    }
     const result = await evaluate('(async () => {' +
       'const marker = (b) => b.url === "https://example.test/";' +
       'const data = await api.storeGet();' +
