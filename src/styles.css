@@ -418,8 +418,9 @@ body.html-fs #content { margin: 0; border: 0; border-radius: 0; }
 .dev-egg img { display: block; max-width: min(360px, 85vw); max-height: 70vh; object-fit: contain; }
 .dev-egg .icon-btn { position: absolute; top: 0; right: 0; background: var(--panel); }
 
-#slop { --size: 112px; --x: 0px; position: absolute; right: 28px; bottom: 6px; z-index: 40; width: var(--size); pointer-events: none; transform: translateX(var(--x)); }
-.slop-pet { display: block; width: 100%; height: var(--size); border: 0; padding: 0; background: none; pointer-events: auto; cursor: pointer; filter: drop-shadow(0 3px 3px #0006); }
+#slop { --size: 112px; --x: 0px; --y: 0px; position: absolute; right: 28px; bottom: 6px; z-index: 40; width: var(--size); pointer-events: none; transform: translate(var(--x), var(--y)); }
+.slop-pet { display: block; width: 100%; height: var(--size); border: 0; padding: 0; background: none; pointer-events: auto; cursor: grab; touch-action: none; filter: drop-shadow(0 3px 3px #0006); }
+#slop[data-dragging] .slop-pet { cursor: grabbing; animation: none; }
 .slop-pet:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
 .slop-sprite { display: block; width: 100%; height: 100%; background-position: 0 0; background-repeat: no-repeat; transform-origin: 50% 100%; animation: slop-breathe 3.2s ease-in-out infinite; }
 .slop-sprite.anim { animation: none; }
@@ -456,13 +457,15 @@ body.html-fs #content { margin: 0; border: 0; border-radius: 0; }
 .slop-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 #slop [hidden] { display: none; }
 #slop[data-reaction] .slop-action { display: grid; }
-#slop:is([data-reaction="cookie"], [data-reaction="fed"]) .slop-action { color: #f3ae62; animation: slop-snack 1.1s ease-in forwards; }
+.slop-action:has(.slop-cookie) { width: 42px; height: 34px; background: none; border: 0; }
+.slop-cookie { display: block; width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 2px 3px #0008); }
+#slop:is([data-reaction="cookie"], [data-reaction="fed"]) .slop-cookie { animation: slop-snack 1.1s ease-in forwards; }
 #slop[data-reaction="vault"] .slop-action { color: #7be1a8; animation: slop-seal 1.45s ease-out both; }
 #slop[data-reaction="ads"] .slop-action { animation: slop-block 1.35s ease-out both; }
 #slop[data-reaction="ads"] .slop-action::before { content: 'AD'; position: absolute; z-index: -1; padding: 3px; border-radius: 4px; background: #a83f59; color: white; font: 700 9px var(--mono); animation: slop-deflect 1.25s ease-out both; }
 #slop[data-reaction="vault"] .slop-action::before { content: ''; position: absolute; inset: -5px; border: 2px solid currentColor; border-radius: inherit; animation: slop-safe 1.25s ease-out both; }
 /* rejected cookies: the cookie drops away from him */
-#slop[data-reaction="crumb"] .slop-action { color: #c98a4a; animation: slop-crumb 1.6s ease-in forwards; }
+#slop[data-reaction="crumb"] .slop-cookie { animation: slop-crumb 1.6s ease-in forwards; }
 /* malware / phishing / bad certificate: a red warning that shakes */
 #slop[data-reaction="threat"] .slop-action { color: #fff; background: #d23b52; border-color: #ff8a9b; animation: slop-alarm 1.5s ease-out both; }
 #slop[data-reaction="threat"] .slop-action::before { content: ''; position: absolute; inset: -6px; border: 2px solid #ff5a6e; border-radius: inherit; animation: slop-safe 1s ease-out 2 both; }

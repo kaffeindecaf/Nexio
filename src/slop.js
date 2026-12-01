@@ -63,24 +63,24 @@ const SLOP_MOOD_POSE = {
 // (host, count, file name) and returns a line, or nothing for a silent reaction.
 // `badge` picks the little animated icon (CSS: #slop[data-reaction=...]).
 const SLOP_REACTIONS = {
-  cookie: { text: 'Cookie accepted', icon: 'cookie', pose: 'blep', priority: 1, notes: [240, 155] },
-  fed: { text: 'slop ate a saved cookie', icon: 'cookie', pose: 'hellyeah', priority: 1, notes: [295, 175],
+  cookie: { text: 'Cookie accepted', icon: 'cookie', pose: 'blep', priority: 1, sound: 'crunch', notes: [240, 155] },
+  fed: { text: 'slop ate a saved cookie', icon: 'cookie', pose: 'hellyeah', priority: 1, sound: 'crunch', notes: [295, 175],
     say: () => slopPick(['nom nom nom', 'cookie :3', 'mmm. more.', 'best day ever']) },
   // you answered a cookie banner. he wants the cookies. all of them.
-  'cookies-accepted': { text: 'Cookies accepted', icon: 'cookie', badge: 'cookie', pose: 'blep', priority: 3, notes: [392, 523, 659], ms: 2600, feed: true,
+  'cookies-accepted': { text: 'Cookies accepted', icon: 'cookie', badge: 'cookie', pose: 'blep', priority: 3, sound: 'crunch', notes: [392, 523, 659], ms: 2600, feed: true,
     say: d => slopPick([`cookies from ${d.host}! nom`, 'ALL the cookies? for me?? :3', 'yum. accept-all is my love language', 'crunchy. tastes like tracking. still eating it']) },
-  'cookies-custom': { text: 'Some cookies accepted', icon: 'cookie', badge: 'cookie', pose: 'unsure', priority: 3, notes: [330, 392], ms: 2400,
+  'cookies-custom': { text: 'Some cookies accepted', icon: 'cookie', badge: 'cookie', pose: 'unsure', priority: 3, sound: 'crunch', notes: [330, 392], ms: 2400,
     say: () => slopPick(['only SOME cookies? …i’ll take what i can get', 'a cookie sampler. fine.', 'you could have clicked accept all. just saying.']) },
   'cookies-rejected': { text: 'Cookies rejected', icon: 'cookie', badge: 'crumb', pose: 'sad', priority: 3, notes: [330, 262, 196], ms: 3200,
     say: () => slopPick(['nooo my cookies :(', 'you rejected the cookies. i saw that.', 'not even one cookie?', 'fine. no cookies. i’m not crying. you’re crying.']) },
   ads: { text: 'Ad or tracker blocked', icon: 'shield', pose: 'smug', priority: 2, notes: [185, 136] },
   'ads-page': { text: 'Lots of ads blocked', icon: 'shield', badge: 'ads', pose: 'yes', priority: 3, notes: [185, 220, 277], ms: 2600,
     say: d => d.count >= 100 ? `${d.count} ads on ${d.host || 'this page'}. who builds these sites??` : `${d.count} ads blocked on ${d.host || 'this page'}. you’re welcome` },
-  'ads-total': { text: 'Ad blocking milestone', icon: 'shieldcheck', badge: 'ads', pose: 'wiggle', priority: 4, notes: [392, 494, 587, 784], ms: 4500,
+  'ads-total': { text: 'Ad blocking milestone', icon: 'shieldcheck', badge: 'ads', pose: 'wiggle', priority: 4, sound: 'pickup', notes: [392, 494, 587, 784], ms: 4500,
     say: d => `${Number(d.count).toLocaleString()} ads and trackers blocked so far. i’m kind of a big deal` },
   vault: { text: 'Password vault encrypted', icon: 'lock', pose: 'smug', priority: 3, notes: [335, 450] },
   // the malware and phishing lists caught something. these always get through, even when he naps.
-  malware: { text: 'Malware site blocked', icon: 'alert', badge: 'threat', pose: 'no', priority: 9, notes: [196, 147, 110], ms: 4500, urgent: true,
+  malware: { text: 'Malware site blocked', icon: 'alert', badge: 'threat', pose: 'no', priority: 9, sound: 'damage', notes: [196, 147, 110], ms: 4500, urgent: true,
     say: d => slopPick([`nope. ${d.host} serves malware. blocked it.`, `not on my watch. ${d.host} is on the malware list.`, 'that site bites. i bit first.']) },
   phishing: { text: 'Phishing site blocked', icon: 'alert', badge: 'threat', pose: 'stern', priority: 9, notes: [196, 147, 110], ms: 4500, urgent: true,
     say: d => slopPick([`${d.host} is a fake login page. don’t type anything there.`, 'phishing. i took the bait so you didn’t have to.', 'that page wants your password. it’s a trap.']) },
@@ -91,7 +91,7 @@ const SLOP_REACTIONS = {
   // things the renderer notices itself
   risky: { text: 'Program downloaded', icon: 'download', badge: 'risky', pose: 'nervous', priority: 4, notes: [262, 247], ms: 3200,
     say: d => slopPick([`an ${d.ext}? you trust them?`, `${d.name}. scan it before you run it, okay?`, 'downloading programs from the internet. brave.']) },
-  downloaded: { text: 'Download finished', icon: 'download', pose: 'yes', priority: 1, notes: [392, 523], ms: 1800 },
+  downloaded: { text: 'Download finished', icon: 'download', pose: 'yes', priority: 1, sound: 'pickup', notes: [392, 523], ms: 1800 },
   crash: { text: 'Page crashed', icon: 'alert', pose: 'dizzy', priority: 4, notes: [262, 196], ms: 3500,
     say: () => slopPick(['the page fell over. wasn’t me.', 'it crashed. have you tried reloading', 'rip tab']) },
   cert: { text: 'Insecure connection', icon: 'alert', badge: 'threat', pose: 'concerned', priority: 5, notes: [262, 220], ms: 3500,
@@ -218,6 +218,40 @@ function slopLater(name, ms, fn) { clearTimeout(slop.timers[name]); slop.timers[
 function slopClearTimers() { Object.values(slop.timers).forEach(clearTimeout); slop.timers = {}; cancelAnimationFrame(slop.frame); }
 
 /* ------------------------------------------------------------ sound */
+const SLOP_SOUNDS = {
+  meow: ['meow.ogg', 'chirp.ogg'],
+  crunch: ['crunch.ogg', 'crunch-2.ogg'],
+  damage: ['damage.ogg'],
+  purr: ['purr.ogg'],
+  pickup: ['pickup.ogg']
+};
+let slopSample = null;
+let slopLastSound = -Infinity;
+let slopSoundPriority = 0;
+function nxStopSlopSound() {
+  clearTimeout(slop.timers.bite);
+  slopSample?.pause();
+  slopSample = null;
+  slopLastSound = -Infinity;
+  slop.audio?.close().catch(() => {});
+  slop.audio = null;
+}
+function nxSlopPlay(cue, notes, priority = 0) {
+  if (!S.settings?.slopSound || !slop.el || document.hidden) return;
+  const now = performance.now();
+  if (now - slopLastSound < 450 && priority <= slopSoundPriority) return;
+  slopLastSound = now;
+  slopSoundPriority = priority;
+  if (!cue) return nxSlopWoof(notes);
+  const sample = slopSample ||= new Audio();
+  const src = new URL('assets/slop/sounds/' + slopPick(SLOP_SOUNDS[cue]), document.baseURI).href;
+  sample.src = src;
+  sample.volume = cue === 'damage' ? .4 : .3;
+  sample.play().catch(error => {
+    if (error.name !== 'AbortError' && slopSample === sample && sample.src === src) nxSlopWoof(notes);
+  });
+}
+
 function nxUnlockSlopSound() {
   if (!S.settings?.slop || !S.settings.slopSound) return;
   slop.audio ||= new AudioContext();
@@ -249,8 +283,11 @@ function slopRange() {
 // x is measured from the right edge, so growing x means walking left
 function slopPlace() {
   if (!slop.el) return;
+  const box = $('#content');
   slop.x = Math.max(0, Math.min(slop.x, slopRange()));
+  slop.y = Math.max(0, Math.min(slop.y || 0, box.clientHeight - SLOP_SIZE - 12));
   slop.el.style.setProperty('--x', -slop.x + 'px');
+  slop.el.style.setProperty('--y', -slop.y + 'px');
   slop.el.dataset.dir = slop.dir > 0 ? 'left' : 'right';
   slop.el.dataset.side = slop.x > slopRange() / 2 ? 'left' : 'right'; // which way the speech bubble opens
 }
@@ -376,7 +413,7 @@ function slopWander() {
   slopLater('wander', 7000 + Math.random() * 11000, () => {
     if (slop.el && !slop.asleep && !document.hidden && Date.now() > slop.busyUntil) {
       const roll = Math.random();
-      if (roll < .30) slopWalkTo(slop.x + (Math.random() < .5 ? -1 : 1) * (80 + Math.random() * 260));
+      if (roll < .30 && !slop.placed) slopWalkTo(slop.x + (Math.random() < .5 ? -1 : 1) * (80 + Math.random() * 260));
       else if (roll < .78) slopPose(slopPick(SLOP_FREQUENT_POSES), 3000);
       else if (roll < .83) slopPose('wiggle', 4500);
       else if (roll < .86) { slopPose('sniff', 19 * 200); if (slopHungry()) nxSlopSay('i smell cookies…', 2600); }
@@ -433,6 +470,7 @@ function nxSlopPet() {
   cancelAnimationFrame(slop.frame);
   if (slop.treats) { slop.treats--; slopFeed(); return nxReactSlop('fed'); }
   slopPose('meow', 1200, false);
+  nxSlopPlay('meow', [392, 523]);
   nxSlopSay(slopPick(SLOP_PET_LINES), 1800);
   const heart = document.createElement('i');
   heart.className = 'slop-heart';
@@ -447,9 +485,15 @@ function nxSlopCommand(what) {
     treat: nxSlopEatCookie,
     cookie: nxSlopEatCookie,
     nap: () => { slopNap(); slop.held = true; },
-    wake: () => slopWake(),
+    wake: () => { slopWake(); nxSlopPlay('purr', [330, 392]); },
     sit: () => { slopWake(true); cancelAnimationFrame(slop.frame); slopPose('deadpan', 20000); },
-    come: () => { slopWake(true); slopWalkTo(SLOP_HOME, () => slopPose('happy', 2500)); }
+    come: () => {
+      slopWake(true);
+      slop.placed = false;
+      slop.y = 0;
+      slopPlace();
+      slopWalkTo(SLOP_HOME, () => slopPose('happy', 2500));
+    }
   }[what];
   if (run) run();
 }
@@ -511,7 +555,62 @@ function nxSlopMaybeIntro() {
 }
 
 /* ------------------------------------------------------------ the pet itself */
+function slopWirePet(el) {
+  const pet = $('.slop-pet', el);
+  let pointer = null, dragged = false, clickTimer;
+  pet.onpointerdown = e => {
+    if (e.button !== 0 || !e.isPrimary || pointer) return;
+    dragged = false;
+    pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, scale: el.getBoundingClientRect().width / el.offsetWidth || 1 };
+    pet.setPointerCapture(e.pointerId);
+  };
+  pet.onpointermove = e => {
+    if (pointer?.id !== e.pointerId) return;
+    const dx = (e.clientX - pointer.x) / pointer.scale;
+    const dy = (e.clientY - pointer.y) / pointer.scale;
+    if (!dragged) {
+      if (Math.hypot(dx, dy) < 5) return;
+      clearTimeout(clickTimer);
+      clearTimeout(slop.timers.introStart);
+      clearTimeout(slop.timers.intro);
+      cancelAnimationFrame(slop.frame);
+      slop.busyUntil = Date.now();
+      slop.placed = true;
+      dragged = true;
+      pointer.startX = slop.x;
+      pointer.startY = slop.y;
+      slopWake(true);
+      slopRest();
+      el.dataset.dragging = '';
+    }
+    slop.x = pointer.startX - dx;
+    slop.y = pointer.startY - dy;
+    slopPlace();
+  };
+  const drop = e => {
+    if (pointer?.id !== e.pointerId) return;
+    pointer = null;
+    delete el.dataset.dragging;
+    if (dragged) {
+      slopWander();
+      slopScheduleChatter();
+      slopNoticeInput();
+    }
+  };
+  pet.onpointerup = pet.onpointercancel = pet.onlostpointercapture = drop;
+  pet.onclick = e => {
+    if (dragged && e.detail) return;
+    nxUnlockSlopSound();
+    clearTimeout(clickTimer);
+    if (e.detail > 1) return;
+    clickTimer = setTimeout(() => { if (slop.el === el) nxSlopPet(); }, e.detail ? 260 : 0);
+  };
+  pet.ondblclick = () => { if (!dragged) { clearTimeout(clickTimer); nxSlopDance(); } };
+  pet.oncontextmenu = slopMenu;
+}
+
 function nxSyncSlop() {
+  if ((!S.settings?.slop || !S.settings.slopSound) && (slopSample || slop.audio || slop.timers.bite)) nxStopSlopSound();
   if (!S.settings?.slop) {
     slopClearTimers();
     slop.spriteAnimation?.cancel();
@@ -528,25 +627,18 @@ function nxSyncSlop() {
     el.style.setProperty('--size', SLOP_SIZE + 'px');
     el.innerHTML = `<div class="slop-bubble" hidden></div>
       <span class="slop-action" aria-hidden="true"></span><span class="slop-zzz" aria-hidden="true"><i>z</i><i>z</i><i>z</i></span>
-      <button type="button" class="slop-pet" title="slop: click to pet, double-click to dance, right-click for more" aria-label="slop. Press Enter to pet him. Open the context menu for more.">
+      <button type="button" class="slop-pet" title="Drag slop to move him. Click to pet, double-click to dance, right-click for more." aria-label="slop. Press Enter to pet him. Open the context menu for more.">
         <span class="slop-sprite"></span>
       </button>
       <span class="slop-status" role="status"></span>`;
-    const pet = $('.slop-pet', el);
-    let clickTimer;
-    pet.onclick = e => {
-      nxUnlockSlopSound();
-      clearTimeout(clickTimer);
-      if (e.detail > 1) return; // second click of a double-click
-      clickTimer = setTimeout(nxSlopPet, e.detail ? 260 : 0);
-    };
-    pet.ondblclick = () => { clearTimeout(clickTimer); nxSlopDance(); };
-    pet.oncontextmenu = slopMenu;
+    slopWirePet(el);
     $('#content').append(el);
     slop.el = el;
     el.classList.add('slop-enter');
     setTimeout(() => el.classList.remove('slop-enter'), 650);
     slop.x = SLOP_HOME;
+    slop.y = 0;
+    slop.placed = false;
     slopPlace();
     slopRest();
     slopWander();
@@ -572,7 +664,10 @@ function nxReactSlop(kind, detail) {
   if (kind !== 'fed' && current?.priority > reaction.priority) return;
   if (slop.asleep) slopWake(true);
   if (reaction.feed) slopFeed();
-  $('.slop-action', slop.el).innerHTML = icon(reaction.icon);
+  const badge = $('.slop-action', slop.el);
+  badge.innerHTML = reaction.icon === 'cookie'
+    ? '<img class="slop-cookie" src="assets/slop/cookie.png" alt="">'
+    : icon(reaction.icon);
   $('.slop-status', slop.el).textContent = reaction.text;
   slop.el.dataset.reaction = reaction.badge || kind;
   slop.el.dataset.reactionKind = kind;
@@ -581,7 +676,11 @@ function nxReactSlop(kind, detail) {
   if (Date.now() > slop.busyUntil || kind === 'fed' || reaction.priority >= 3) { cancelAnimationFrame(slop.frame); slopPose(reaction.pose, ms); }
   const line = reaction.say && reaction.say(d);
   if (line) nxSlopSay(line, Math.max(SLOP_BUBBLE_MS, ms));
-  nxSlopWoof(reaction.notes);
+  const malware = d.kind === 'malware' && reaction.urgent;
+  const cue = malware ? 'damage' : reaction.sound;
+  clearTimeout(slop.timers.bite);
+  if (cue === 'crunch' && !slopStill()) slopLater('bite', 530, () => nxSlopPlay(cue, reaction.notes, reaction.priority));
+  else nxSlopPlay(cue, reaction.notes, reaction.priority);
   slopLater('reaction', Math.max(1550, Math.min(ms, 3000)), () => {
     delete slop.el.dataset.reaction;
     delete slop.el.dataset.reactionKind;

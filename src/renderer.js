@@ -1961,7 +1961,7 @@ function renderSettings(el) {
       </section>
       <section class="card" id="sec-appearance"><h2>${icon('palette')}Appearance</h2><p class="d">Pick a preset, then fine-tune any color.</p>
         ${optToggle('slop', 'slop the browser pet', 'A cat who wanders along the bottom of the window. Click to pet, double-click to make him dance, right-click for more.')}
-        ${optToggle('slopSound', 'slop sound effects', 'Play soft, retro barks when slop reacts.')}
+        ${optToggle('slopSound', 'slop sound effects', 'Play meows, cookie crunches, and sounds for browser reactions.')}
         ${optToggle('slopFacts', 'slop chatter', 'Let slop make occasional remarks while you browse.')}
         <div class="themes">${Object.entries(THEMES).map(([k, t]) => `<button class="theme ${s.theme === k ? 'on' : ''}" data-theme="${k}"><div class="pv" style="background:${t.bg}"><div class="a" style="background:${t.accent}"></div><div class="b" style="background:${t.panel2};border:1px solid ${t.border}"></div><div class="c" style="background:${t.muted}"></div></div><span class="nm">${esc(t.name)}</span></button>`).join('')}
           <button class="theme ${s.theme === 'custom' ? 'on' : ''}" data-theme="custom" title="Your own colors"><div class="pv" style="background:conic-gradient(from 90deg, #ff3b5c, #ff8a3d, #22ff66, #1fd1ff, #a874ff, #ff3b5c)"></div><span class="nm">Custom</span></button></div>
