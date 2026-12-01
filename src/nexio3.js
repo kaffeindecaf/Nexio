@@ -144,7 +144,7 @@ function nxWhatsNew() {
     ['keyhint', 'Link hints & unit converter', 'Alt+F puts a letter on every link so you can click with the keyboard. Type “10 km in miles” in the address bar to convert units.'],
     ['sparkle', 'Smoother everything', 'Toasts that never pile up, sturdier menus, a full bug-hunt pass and lots of small fixes.']
   ];
-  w.innerHTML = `<div class="modal wn"><div class="wn-head"><div class="onb-logo small">${logoSvg()}</div><div><h3>What’s new in Nexio ${esc(S.info.version || '')}</h3><small>Made by emilio p</small></div></div>
+  w.innerHTML = `<div class="modal wn"><div class="wn-head"><div class="onb-logo small">${logoSvg()}</div><div><h3>What’s new in Nexio ${esc(S.info.version || '')}</h3><small>Made by emilio p (and kaffein)</small></div></div>
     <div class="wn-list">${items.map(([ic, t, d], k) => `<div class="wn-item" style="animation-delay:${dur(80 + k * 60)}ms"><span>${icon(ic)}</span><div><b>${t}</b><small>${d}</small></div></div>`).join('')}</div>
     <div class="row"><button class="btn primary" data-x>${icon('check')}Awesome</button></div></div>`;
   hydrateIcons(w);

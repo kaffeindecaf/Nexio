@@ -92,7 +92,7 @@ FunctionEnd
   !insertmacro nxDarkColors
   !define MUI_WELCOMEPAGE_TITLE "Welcome to Nexio"
   !define MUI_WELCOMEPAGE_TITLE_3LINES
-  !define MUI_WELCOMEPAGE_TEXT "Nexio is a fast, private and endlessly customizable web browser.$\r$\n$\r$\n  •  Built-in ad blocker and YouTube ad skipper$\r$\n  •  Free VPN through the Tor network$\r$\n  •  Encrypted password manager$\r$\n  •  Split view, live wallpapers and Theme Studio$\r$\n$\r$\nMade by emilio p.$\r$\n$\r$\nClick Next to choose who can use Nexio."
+  !define MUI_WELCOMEPAGE_TEXT "Nexio is a fast, private and endlessly customizable web browser.$\r$\n$\r$\n  •  Built-in ad blocker and YouTube ad skipper$\r$\n  •  Free VPN through the Tor network$\r$\n  •  Encrypted password manager$\r$\n  •  Split view, live wallpapers and Theme Studio$\r$\n$\r$\nMade by emilio p (and kaffein).$\r$\n$\r$\nClick Next to choose who can use Nexio."
   !define MUI_PAGE_CUSTOMFUNCTION_SHOW nxWelcomeShow
   !insertmacro MUI_PAGE_WELCOME
   !ifndef INSTALL_MODE_PER_ALL_USERS

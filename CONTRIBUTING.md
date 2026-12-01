@@ -75,4 +75,4 @@ Dependabot tracks Electron updates daily. The maintainer handling releases shoul
 2. Keep each pull request to one thing, and describe what changed and how you tested it (a before/after screenshot helps a lot).
 3. Run the main tour before you open it.
 
-Made by emilio p, with help from everyone who contributes.
+Made by emilio p (and kaffein), with help from everyone who contributes.

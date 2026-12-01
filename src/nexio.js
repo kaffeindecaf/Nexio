@@ -586,7 +586,7 @@ function nxExtendSettings(el) {
      <div class="btns"><button class="btn" id="bk-now">${icon('download')}Back up now</button><button class="btn" id="bk-folder">${icon('folder')}Open backups folder</button><button class="btn" id="bk-purge">Delete backups</button></div><div class="bk-list" id="bk-list"></div>`));
 
   const about = $('#sec-about .about > div:last-child', el);
-  if (about) about.insertAdjacentHTML('beforeend', '<small class="made-by">Made by emilio p</small>');
+  if (about) about.insertAdjacentHTML('beforeend', '<small class="made-by">Made by emilio p (and kaffein)</small>');
 
   hydrateIcons(el);
   nxBindExtra(el);

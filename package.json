@@ -1,7 +1,7 @@
 {
   "name": "nexio",
   "productName": "Nexio",
-  "version": "2.9.8",
+  "version": "2.9.9",
   "description": "Nexio",
   "main": "main.js",
   "author": "emilio p",
@@ -68,7 +68,7 @@
       "installerHeader": "build/installerHeader.bmp",
       "include": "build/installer.nsh"
     },
-    "copyright": "Nexio — made by emilio p",
+    "copyright": "Nexio — made by emilio p (and kaffein)",
     "linux": {
       "target": [
         "AppImage",

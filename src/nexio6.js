@@ -505,7 +505,7 @@ nxOnboarding = async function () {
   w.innerHTML = `<canvas class="onb-bg"></canvas>
     <div class="onb-card"><aside class="onb-rail"><div class="onb-brand"><span class="onb-logo small">${logoSvg()}</span><b>Nexio</b></div>
       <ol class="onb-steps">${STEPS.map((t, k) => `<li data-k="${k}"><span class="st-i"><em>${k + 1}</em>${icon('check')}</span><span>${t}</span></li>`).join('')}</ol>
-      <small class="onb-by">Made by emilio p</small></aside>
+      <small class="onb-by">Made by emilio p (and kaffein)</small></aside>
     <div class="onb-main"><div class="onb-body"></div><div class="onb-foot"><div class="onb-prog"><i></i></div><button class="btn" data-skip>Skip setup</button><button class="btn" data-back>Back</button><button class="btn primary" data-next>Next</button></div></div></div>`;
   hydrateIcons(w);
   document.body.appendChild(w);
