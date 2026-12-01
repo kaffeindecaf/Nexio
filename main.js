@@ -22,7 +22,7 @@ const { createAdblock } = require('./lib/adblock');
 const { createMalwareGuard } = require('./lib/malware');
 const { consentVerdict } = require('./lib/cookie-consent');
 const { memoryStatus } = require('./lib/system-memory');
-const { windowOptions, applyMaterial, preferredMaterial, resolveMaterial, materialSupported } = require('./lib/window-material');
+const { windowOptions, applyMaterial, preferredMaterial, resolveMaterial, materialSupported, lightGlassSupported } = require('./lib/window-material');
 const { createExtensions } = require('./lib/extensions');
 const { downloadStorePackage } = require('./lib/store-download');
 const { mediaPermissionNames, isOneTimePermission, savedPermissionDecision, migrateMediaPermissions } = require('./lib/site-permissions');
@@ -1960,14 +1960,17 @@ handle('file:save', async (e, name, text) => {
 // One material update per window, fed by that window's synchronized settings.
 handle('win:material', (e, appearance) => {
   const supported = materialSupported();
+  const lightGlass = lightGlassSupported();
   const osDark = nativeTheme.shouldUseDarkColors;
   const w = BrowserWindow.fromWebContents(e.sender);
-  if (!appearance) return { material: liveMaterials.get(w) || resolveMaterial(wantedMaterial()), supported, osDark };
+  if (!appearance) return { material: liveMaterials.get(w) || resolveMaterial(wantedMaterial()), supported, lightGlass, osDark };
   const choice = preferredMaterial(appearance);
   const material = applyMaterial(w, choice, shellBg());
   if (w) liveMaterials.set(w, material);
-  return { material, supported, osDark };
+  return { material, supported, lightGlass, osDark };
 });
+handle('win:light-glass-wallpaper', () => lightGlassSupported()
+  ? require('./lib/light-glass').readLightGlassWallpaper(app.getPath('appData')) : null);
 
 // the backdrop is drawn in the Windows light/dark mode, not Nexio's theme; the renderer evens out a mismatch
 nativeTheme.on('updated', () => { for (const w of shellWins()) sendTo(w, 'os-theme', { osDark: nativeTheme.shouldUseDarkColors }); });

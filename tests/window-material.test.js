@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { windowsBuild, materialSupported, resolveMaterial, preferredMaterial, windowOptions, applyMaterial } = require('../lib/window-material');
+const { windowsBuild, materialSupported, lightGlassSupported, resolveMaterial, preferredMaterial, windowOptions, applyMaterial } = require('../lib/window-material');
 
 const win11 = { platform: 'win32', release: '10.0.26100' };
 const win11first = { platform: 'win32', release: '10.0.22621' };
@@ -31,6 +31,18 @@ test('falls back to solid when unsupported or unknown', () => {
   assert.equal(resolveMaterial('acrylic', linux), 'solid');
   assert.equal(resolveMaterial('tabbed', win11), 'solid');
   assert.equal(resolveMaterial(undefined, win11), 'solid');
+});
+
+test('Windows 10 can use the renderer effect without invoking the native backdrop API', () => {
+  assert.equal(lightGlassSupported(win10), true);
+  for (const env of [win11, win11old, linux, { platform: 'win32', release: '6.3.9600' }]) {
+    assert.equal(lightGlassSupported(env), false);
+  }
+  const colors = [];
+  const w = { isDestroyed: () => false, setBackgroundColor: color => colors.push(color),
+    setBackgroundMaterial: () => assert.fail('Windows 10 should not use native desktop backdrops') };
+  assert.equal(applyMaterial(w, 'mica', '#111111', win10), 'solid');
+  assert.deepEqual(colors, ['#111111']);
 });
 
 test('window options: transparent background only with a material', () => {

@@ -49,6 +49,7 @@ contextBridge.exposeInMainWorld('emi', {
   metrics: ids => inv('app:metrics', ids),
   systemMemory: () => inv('app:memory'),
   windowMaterial: appearance => inv('win:material', appearance),
+  lightGlassWallpaper: () => inv('win:light-glass-wallpaper'),
   pageSource: (url, incognito) => inv('page:source', url, !!incognito),
   openPdfs: () => inv('file:open-pdfs'),
   saveFile: (name, text) => inv('file:save', name, text),

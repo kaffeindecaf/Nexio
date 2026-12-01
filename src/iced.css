@@ -126,6 +126,30 @@ body.mat-window #sb-panel { background-color: color-mix(in srgb, var(--panel) mi
 body.mat-window .sbr-btn { background-color: color-mix(in srgb, var(--panel) 60%, transparent); }
 body.mat-window :is(.set-nav button:hover, .set-nav button.on, .bm:hover, button.sb-item:hover) { background-color: color-mix(in srgb, var(--panel) 65%, transparent); }
 body.mat-window .inp { background-color: color-mix(in srgb, var(--bg) 70%, transparent); }
+
+/* A cached wallpaper sample on an opaque window. Chrome uses translucent tints
+   over that one static layer, without a live desktop or backdrop filter. */
+body.win10-glass {
+  --win10-frost: color-mix(in srgb, var(--bg) 72%, transparent);
+  --win10-pane: color-mix(in srgb, var(--panel) 76%, transparent);
+  background-color: var(--bg);
+  background-image: linear-gradient(148deg, var(--win10-frost), color-mix(in srgb, var(--bg) 88%, transparent)),
+    var(--win10-wallpaper, radial-gradient(ellipse at 18% 0%, #7a9ac5, #647887 40%, #766383 83%));
+  background-size: cover;
+  background-position: center;
+}
+body.win10-glass.mat-header #app::before { opacity: .35; }
+body.win10-glass :is(#titlebar, #toolbar, #bookmarks-bar, #statusbar, #internal),
+body.win10-glass.mat-header .nt { background: transparent; }
+body.win10-glass #content { background-color: color-mix(in srgb, var(--panel) 55%, transparent); }
+body.win10-glass :is(#sidebar, #sb-panel, .card, #omnibox, .nt-search) { background-color: var(--win10-pane); }
+body.win10-glass :is(#toolbar, #omnibox, .nt-search, .card) { border-color: color-mix(in srgb, var(--border) 78%, var(--text)); }
+body.win10-glass :is(.nt-search, #sticky-notepad) { backdrop-filter: none; }
+body.win10-glass.mat-acrylic :is(.pop, .modal, .toast, #suggest, #findbar) {
+  background-color: color-mix(in srgb, var(--panel) 95%, transparent);
+  backdrop-filter: none;
+}
+#sec-appearance .opt[hidden] { display: none; }
 /* the find bar floats over the page like a menu */
 body.mat-acrylic #findbar {
   background-color: color-mix(in srgb, var(--panel) var(--mat-tint), transparent);

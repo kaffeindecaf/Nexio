@@ -30,6 +30,8 @@ Choose a package from [GitHub Releases](https://github.com/kaffeindecaf/Nexio/re
 
 On Windows, choose **Only for me** for a per-user installation or **For all users** for a shared installation that requires administrator access. For an unattended per-user install, run `Nexio-Setup.exe /S /currentuser`.
 
+On Windows 10, enable **Light glass (Windows 10)** under **Settings → Appearance → Glass** for a soft, static backdrop based on your desktop wallpaper. It starts off and pauses in Extreme mode or with a custom background covering Nexio.
+
 Nexio checks for newer GitHub releases in the background after startup. The update notice offers a verified download when available, and you can also check in **Settings → About**. Install with the same OS account and profile to keep your browser data, persistent cookies, and saved passwords. [Update and verification instructions](docs/verify-release.md)
 
 ## Screenshots
