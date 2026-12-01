@@ -87,7 +87,7 @@ body.mat-header .nt-blobs { display: none; }
 /* ------------------------------------------------------------ grain
    One 64 px tile at screen resolution. Not background-attachment: fixed, which
    would repaint every card and tile on each scroll step. */
-#titlebar, #toolbar, #statusbar, .card, .tile, .nt-search, #sidebar {
+#titlebar, #toolbar, #statusbar, .card, .tile, .nt-search, #sb-rail {
   background-image: var(--mat-grain);
   background-size: var(--mat-grain-size);
 }
@@ -142,7 +142,7 @@ body.win10-glass.mat-header #app::before { opacity: .35; }
 body.win10-glass :is(#titlebar, #toolbar, #bookmarks-bar, #statusbar, #internal),
 body.win10-glass.mat-header .nt { background: transparent; }
 body.win10-glass #content { background-color: color-mix(in srgb, var(--panel) 55%, transparent); }
-body.win10-glass :is(#sidebar, #sb-panel, .card, #omnibox, .nt-search) { background-color: var(--win10-pane); }
+body.win10-glass :is(#vtabs, #sb-rail, #sb-panel, .card, #omnibox, .nt-search) { background-color: var(--win10-pane); }
 body.win10-glass :is(#toolbar, #omnibox, .nt-search, .card) { border-color: color-mix(in srgb, var(--border) 78%, var(--text)); }
 body.win10-glass :is(.nt-search, #sticky-notepad) { backdrop-filter: none; }
 body.win10-glass.mat-acrylic :is(.pop, .modal, .toast, #suggest, #findbar) {
