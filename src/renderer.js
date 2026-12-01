@@ -1481,10 +1481,14 @@ async function importDialog(welcome) {
 }
 
 /* ------------------------------------------------------------ themes (shared by settings + palette) */
-function applyTheme(k) {
+function selectThemePreset(k) {
   const s = S.settings;
   s.theme = k;
+  if (k === 'pixel-sakura') s.liveWallpaper = 'auto';
   if (THEMES[k]) { s.colors = { ...THEMES[k] }; delete s.colors.name; delete s.colors.style; }
+}
+function applyTheme(k) {
+  selectThemePreset(k);
   settingChanged('theme');
   if (active && active.internal) renderInternal(active.internal);
 }
@@ -2124,9 +2128,7 @@ function bindSettings(el) {
   });
   $$('[data-theme]', el).forEach(b => b.addEventListener('click', () => {
     const k = b.dataset.theme;
-    s.theme = k;
-    if (THEMES[k]) s.colors = { ...THEMES[k] };
-    delete s.colors.name; delete s.colors.style;
+    selectThemePreset(k);
     $$('[data-theme]', el).forEach(x => x.classList.toggle('on', x === b));
     $$('[data-color]', el).forEach(c => { c.value = s.colors[c.dataset.color].slice(0, 7); c.nextElementSibling.nextElementSibling.textContent = c.value; });
     document.body.animate([{ opacity: .6, filter: 'blur(2px)' }, { opacity: 1, filter: 'none' }], { duration: dur(400) + 1, easing: 'ease-out' });

@@ -496,9 +496,11 @@ document.addEventListener('click', e => {
   e.stopImmediatePropagation();
   const k = card.dataset.theme, s = S.settings;
   nxFadeTheme(() => {
-    s.theme = k; s.themeCss = '';
-    if (THEMES[k]) { s.colors = { ...THEMES[k] }; delete s.colors.name; delete s.colors.style; }
+    s.themeCss = '';
+    selectThemePreset(k);
     settingChanged('theme');
+    const wallpaper = $('#nx-live');
+    if (wallpaper && k === 'pixel-sakura') wallpaper.value = s.liveWallpaper;
     $$('#sec-appearance .theme[data-theme]').forEach(x => x.classList.toggle('on', x === card));
     $$('#sec-appearance [data-color]').forEach(c => { c.value = s.colors[c.dataset.color].slice(0, 7); const code = c.parentElement.querySelector('code'); if (code) code.textContent = c.value; });
   });

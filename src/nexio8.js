@@ -22,12 +22,14 @@ Object.assign(THEMES, {
   ocean: { name: 'Deep Sea', bg: '#021018', panel: '#061a26', panel2: '#0a2534', border: '#123c52', text: '#def5ff', muted: '#6f9bb3', accent: '#2ad4ff' },
   sunset: { name: 'Desert Dusk', bg: '#140b0a', panel: '#1d110e', panel2: '#2a1813', border: '#48271c', text: '#fff0e3', muted: '#c19a80', accent: '#ff9a4a' },
   sakura: { name: 'Sakura', bg: '#160c12', panel: '#1f111a', panel2: '#2a1823', border: '#4a2a3c', text: '#ffeaf3', muted: '#c393ab', accent: '#ff8cc6' },
+  'pixel-sakura': { name: 'Kawaii Sakura', bg: '#ffe1ee', panel: '#ffebf3', panel2: '#ffd4e7', border: '#e9a6c5', text: '#54253e', muted: '#82445f', accent: '#a62c63' },
   mono: { name: 'Zinc', bg: '#18181b', panel: '#1f1f23', panel2: '#28282d', border: '#38383f', text: '#f2f2f4', muted: '#9b9ba5', accent: '#d4d4dc' },
   light: { name: 'Daylight', bg: '#f4f6fa', panel: '#ffffff', panel2: '#edf0f6', border: '#d8dde8', text: '#151821', muted: '#677085', accent: '#4f63ff' },
   paper: { ...THEMES.paper, name: 'Paper' },
   p5: { ...THEMES.p5, name: 'Phantom' }
 });
 Object.assign(THEME_STYLES, { xeno: 'xeno', midnight: 'midnight', purple: 'haze', crimson: 'ember', matrix: 'rain', ocean: 'deepsea', sunset: 'dusk', sakura: 'sakura', mono: 'graphite', light: 'daylight', paper: 'paper' });
+THEME_STYLES['pixel-sakura'] = 'pixel-sakura';
 // people already on one of these themes get the new palette once (custom colours are left alone)
 (function nxThemeMigrate() {
   const iv = setInterval(() => {
@@ -43,16 +45,16 @@ Object.assign(THEME_STYLES, { xeno: 'xeno', midnight: 'midnight', purple: 'haze'
 })();
 
 /* ------------------------------------------------------------ the scene each theme gets on "Auto" */
-const NX_SCENE_OF = { vice: 'synthwave', lagoon: 'lagoon', plaza: 'plaza', wave: 'deepwave', xeno: 'constellation', midnight: 'city', haze: 'nebula', ember: 'embers', rain: 'coderain', deepsea: 'deepsea', dusk: 'dunes', sakura: 'petals', graphite: 'wireframe', daylight: 'orbs', paper: 'planes' };
+const NX_SCENE_OF = { vice: 'synthwave', lagoon: 'lagoon', plaza: 'plaza', wave: 'deepwave', xeno: 'constellation', midnight: 'city', haze: 'nebula', ember: 'embers', rain: 'coderain', deepsea: 'deepsea', dusk: 'dunes', sakura: 'petals', 'pixel-sakura': 'pixel-sakura', graphite: 'wireframe', daylight: 'orbs', paper: 'planes' };
 nxLiveKind = function () {
   const s = S.settings;
   if (s.perfMode === 'extreme' || +s.animSpeed === 0) return null;
   const k = s.liveWallpaper || 'auto';
   if (k === 'off') return null;
-  if (k !== 'auto') return k;
   const st = THEME_STYLES[s.theme];
-  if (st === 'p5' || st === 'pocket') return null;
-  return NX_SCENE_OF[st] || 'constellation';
+  if (k === 'auto' && (st === 'p5' || st === 'pocket')) return null;
+  const scene = k === 'auto' ? NX_SCENE_OF[st] || 'constellation' : k;
+  return scene === 'pixel-sakura' && reducedMotion.matches ? null : scene;
 };
 
 /* ------------------------------------------------------------ the scenes */
@@ -281,7 +283,7 @@ renderSettings = function (el) {
   $$('.theme[data-theme]', el).forEach(b => { const pv = $('.pv', b); if (pv) pv.classList.add('pv-' + b.dataset.theme); });
   const live = $('#nx-live', el);
   if (live && !live.querySelector('[value=city]')) {
-    const extra = [['city', 'Midnight city'], ['nebula', 'Nebula'], ['embers', 'Embers'], ['coderain', 'Code rain'], ['deepsea', 'Deep sea'], ['dunes', 'Desert dunes'], ['petals', 'Cherry blossoms'], ['wireframe', 'Wireframe'], ['harmonograph', 'Harmonograph'], ['torus', 'Torus mesh'], ['orbs', 'Pastel orbs'], ['planes', 'Paper planes'], ['lagoon', 'Tropical lagoon'], ['deepwave', 'Deep wave'], ['plaza', 'Bubbles']];
+    const extra = [['city', 'Midnight city'], ['nebula', 'Nebula'], ['embers', 'Embers'], ['coderain', 'Code rain'], ['deepsea', 'Deep sea'], ['dunes', 'Desert dunes'], ['petals', 'Cherry blossoms'], ['pixel-sakura', 'Pixel sakura'], ['wireframe', 'Wireframe'], ['harmonograph', 'Harmonograph'], ['torus', 'Torus mesh'], ['orbs', 'Pastel orbs'], ['planes', 'Paper planes'], ['lagoon', 'Tropical lagoon'], ['deepwave', 'Deep wave'], ['plaza', 'Bubbles']];
     const offOpt = live.querySelector('[value=off]');
     extra.forEach(([v, l]) => { const o = document.createElement('option'); o.value = v; o.textContent = l; o.selected = S.settings.liveWallpaper === v; live.insertBefore(o, offOpt); });
   }

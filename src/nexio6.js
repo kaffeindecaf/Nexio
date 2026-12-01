@@ -459,7 +459,7 @@ nxOnboarding = async function () {
   const w = document.createElement('div');
   w.id = 'onb';
   w.className = 'onb2';
-  const PICKS = ['iced-graphite', 'iced-slate', 'iced-ember', 'iced-frost', 'iced-light', 'xeno', 'vice', 'lagoon', 'plaza', 'pocket', 'p5', 'midnight'];
+  const PICKS = ['iced-graphite', 'iced-slate', 'iced-ember', 'iced-frost', 'iced-light', 'pixel-sakura', 'xeno', 'vice', 'lagoon', 'plaza', 'pocket', 'p5', 'midnight'];
   const STEPS = ['Welcome', 'Theme', 'About you', 'Import', 'Features', 'Default browser', 'Done'];
   const mock = () => `<div class="onb-mock"><div class="mk-top"><span class="mk-logo">${logoSvg()}</span><span class="mk-tab on"><i></i>New tab</span><span class="mk-tab"><i></i>Music</span><span class="mk-tab"><i></i>Docs</span></div>
     <div class="mk-bar"><span></span><span></span><span class="mk-url">Search or enter address</span></div>
