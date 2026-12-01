@@ -806,6 +806,7 @@ function rememberDownloadPath(file) {
   }
 }
 const RISKY = /\.(exe|msi|msp|bat|cmd|com|scr|ps1|vbs|vbe|js|jse|wsf|wsh|jar|hta|lnk|url|reg|dll|cpl|appimage|desktop|sh|run|deb|rpm)$/i;
+const MAC_INSTALLER = /\.(app|pkg|mpkg|dmg|command)$/i;
 function uniquePath(p) {
   if (!fs.existsSync(p)) return p;
   const ext = path.extname(p), base = p.slice(0, p.length - ext.length);
@@ -1676,7 +1677,8 @@ handle('dl', async (e, action, id, started, retryTab) => {
       const before = fs.lstatSync(file);
       if (!before.isFile()) return false;
       if (action === 'show') return shell.showItemInFolder(file);
-      if (RISKY.test(path.basename(file).replace(/[. ]+$/, '')) || (IS_LINUX && (before.mode & 0o111))) {
+      const name = path.basename(file).replace(/[. ]+$/, '');
+      if (RISKY.test(name) || (IS_MAC && MAC_INSTALLER.test(name)) || (!IS_WIN && (before.mode & 0o111))) {
         const owner = BrowserWindow.fromWebContents(e.sender);
         if (!owner || owner.isDestroyed()) return false;
         const choice = await dialog.showMessageBox(owner, {
@@ -2140,7 +2142,7 @@ handle('app:download-update', async (e, target) => {
 });
 
 /* ------------------------------------------------------------------ */
-/*  Import from other browsers (Windows + Linux)                       */
+/*  Import from other browsers                                        */
 /* ------------------------------------------------------------------ */
 const HOME = () => app.getPath('home');
 const L = () => process.env.LOCALAPPDATA || '';
@@ -2154,6 +2156,14 @@ const CHROMIUM_BROWSERS = IS_WIN ? [
   ['chromium', 'Chromium', () => path.join(L(), 'Chromium', 'User Data')],
   ['opera', 'Opera', () => path.join(R(), 'Opera Software', 'Opera Stable'), true],
   ['operagx', 'Opera GX', () => path.join(R(), 'Opera Software', 'Opera GX Stable'), true]
+] : IS_MAC ? [
+  ['chrome', 'Google Chrome', () => path.join(app.getPath('appData'), 'Google', 'Chrome')],
+  ['edge', 'Microsoft Edge', () => path.join(app.getPath('appData'), 'Microsoft Edge')],
+  ['brave', 'Brave Browser', () => path.join(app.getPath('appData'), 'BraveSoftware', 'Brave-Browser')],
+  ['chromium', 'Chromium', () => path.join(app.getPath('appData'), 'Chromium')],
+  ['vivaldi', 'Vivaldi', () => path.join(app.getPath('appData'), 'Vivaldi')],
+  ['opera', 'Opera', () => path.join(app.getPath('appData'), 'com.operasoftware.Opera'), true],
+  ['operagx', 'Opera GX', () => path.join(app.getPath('appData'), 'com.operasoftware.OperaGX'), true]
 ] : [
   ['chrome', 'Google Chrome', () => path.join(CFG(), 'google-chrome')],
   ['chromium', 'Chromium', () => path.join(CFG(), 'chromium')],
@@ -2174,6 +2184,7 @@ function chromiumProfiles(root, single) {
 }
 function firefoxProfiles() {
   const roots = IS_WIN ? [path.join(R(), 'Mozilla', 'Firefox', 'Profiles')]
+    : IS_MAC ? [path.join(app.getPath('appData'), 'Firefox', 'Profiles')]
     : [path.join(HOME(), '.mozilla', 'firefox'), path.join(HOME(), 'snap', 'firefox', 'common', '.mozilla', 'firefox'), path.join(HOME(), '.var', 'app', 'org.mozilla.firefox', '.mozilla', 'firefox')];
   const out = [];
   for (const root of roots) {

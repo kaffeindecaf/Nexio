@@ -67,7 +67,12 @@
       "icon": "build/icon.png",
       "artifactName": "Nexio-${version}-mac.${ext}",
       "protocols": [{"name": "Web links", "schemes": ["http", "https"]}],
-      "fileAssociations": [{"ext": "pdf", "name": "PDF document", "role": "Viewer", "rank": "Alternate"}]
+      "fileAssociations": [{"ext": "pdf", "name": "PDF document", "role": "Viewer", "rank": "Alternate"}],
+      "extendInfo": {
+        "NSCameraUsageDescription": "Nexio uses the camera when you allow a site to access it.",
+        "NSMicrophoneUsageDescription": "Nexio uses the microphone when you allow a site to access it.",
+        "NSAudioCaptureUsageDescription": "Nexio shares system audio when you choose to include it in a screen share."
+      }
     },
     "linux": {
       "extraResources": [{"from": "tor", "to": "tor"}],
