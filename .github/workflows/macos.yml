@@ -35,6 +35,7 @@ jobs:
         with:
           name: nexio-macos
           path: dist/Nexio-*-mac.dmg
+          compression-level: 0
           if-no-files-found: error
 
   smoke:
@@ -66,5 +67,5 @@ jobs:
           ditto "$mount/Nexio.app" "$installed/Nexio.app"
           codesign --verify --deep --strict "$installed/Nexio.app"
           executable="$installed/Nexio.app/Contents/MacOS/Nexio"
-          lipo -verify_arch arm64 x86_64 "$executable"
+          lipo "$executable" -verify_arch arm64 x86_64
           node tests/release-smoke.js "$executable"

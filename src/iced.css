@@ -128,10 +128,10 @@ body.mat-window :is(.set-nav button:hover, .set-nav button.on, .bm:hover, button
 body.mat-window .inp { background-color: color-mix(in srgb, var(--bg) 70%, transparent); }
 
 /* macOS supplies the blur once. Tint and edge highlights shape the glass fields. */
+body.mac-glass :is(#omnibox, .nt-search) { border-radius: 999px; }
 @media (prefers-reduced-transparency: no-preference) {
   body.mac-glass :is(#titlebar, #toolbar) { background-color: transparent; }
   body.mac-glass :is(#omnibox, .nt-search) {
-    border-radius: 999px;
     border-color: color-mix(in srgb, var(--text) 25%, transparent);
     background-color: color-mix(in srgb, var(--panel) 64%, transparent);
     background-image: linear-gradient(180deg, #ffffff24, transparent 56%);
