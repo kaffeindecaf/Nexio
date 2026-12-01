@@ -359,8 +359,8 @@ function nxRLReviewDate(value) {
   const date = new Date(value + 'T00:00:00Z');
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? value : '';
 }
-function nxRLPopover(anchor) {
-  let tab = 'unread';
+function nxRLPopover(anchor, { topic = '' } = {}) {
+  let tab = topic ? 'all' : 'unread';
   anchor = anchor || $('#btn-menu');
   const el = popover(anchor, `<div class="rl">
     <div class="rl-head"><h4>${icon('glasses')}Reading list</h4>
@@ -373,6 +373,7 @@ function nxRLPopover(anchor) {
     <button class="btn primary wide" id="rl-add">${icon('plus')}Save this page</button>
   </div>`, { cls: 'rlpop' });
   const search = $('#rl-search', el), topics = $('#rl-topic', el), results = $('.rl-list', el), add = $('#rl-add', el);
+  if (topic) topics.add(new Option(topic, topic, true, true));
   const formatReview = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
   const draw = () => {
     const l = nxRL(), topic = topics.value, query = search.value.trim().toLowerCase();
@@ -381,6 +382,7 @@ function nxRLPopover(anchor) {
     const dates = new Map(l.map(item => [item, nxRLReviewDate(item.reviewOn)]));
     const due = item => dates.get(item) && dates.get(item) <= today;
     const labels = nxRLTopics(l);
+    if (topic && !labels.includes(topic)) labels.unshift(topic);
     topics.replaceChildren(new Option('All topics', ''), ...labels.map(label => new Option(label, label)));
     topics.value = labels.includes(topic) ? topic : '';
     const list = l.filter(x => (tab === 'all' || (tab === 'review' ? due(x) : !x.read)) && (!topics.value || x.topic === topics.value)

@@ -58,6 +58,7 @@ Open **Settings → Browser proxy** to configure Tor or a custom proxy. The Tor 
 | --- | --- |
 | Work across many tabs | Pin, group, search, or sleep tabs. Drag a tab into another Nexio window. |
 | Read and review | Open local and web PDFs, switch to reader mode, or open the reading list with `Ctrl+Shift+L` to search saved pages, add study notes, and schedule reviews. |
+| Resume a class or project | Open Workspaces with `Ctrl+Shift+Y`. Link a saved workspace to a reading-list topic to see its sources and notes, copy source links, and choose which tabs load when you reopen it. |
 | Capture and inspect | Use the screenshot editor, source viewer, or responsive viewport with phone, tablet, desktop, and custom sizes. |
 | Work with JSON | Open **JSON scratchpad** from the Dev kit (`Ctrl+Shift+D`) or the command palette to validate, format, minify, and copy JSON locally. |
 | Stay focused | Start a focus session, snooze tabs, or use the task manager to inspect memory and CPU. |
@@ -143,3 +144,85 @@ Start with the [contribution guide](CONTRIBUTING.md) and check the [roadmap](ROA
 Nexio was made by emilio p. It uses [Electron](https://www.electronjs.org/), [Ghostery’s ad-blocking engine](https://github.com/ghostery/adblocker), [uBlock Origin filter lists](https://github.com/uBlockOrigin/uAssets), and software from the [Tor Project](https://www.torproject.org/).
 
 [MIT License](LICENSE)
+
+## Keyboard shortcuts
+
+### Tabs and navigation
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+T` | New tab |
+| `Ctrl+N` | New window |
+| `Ctrl+Shift+N` | New incognito tab |
+| `Ctrl+W` | Close the current tab |
+| `Ctrl+Shift+T` | Reopen the last closed tab |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next or previous tab |
+| `Ctrl+1`–`Ctrl+8` / `Ctrl+9` | Select a tab by position or jump to the last tab |
+| `Ctrl+Shift+A` | Search open and recently closed tabs |
+| `Ctrl+Shift+G` | Create a tab group or remove the current tab from its group |
+| `Ctrl+L` / `Ctrl+K` | Focus the address bar |
+| `Alt+Enter` | Open the address bar entry in a new tab |
+| `Alt+←` / `Alt+→` | Back or forward |
+| `Alt+Home` | Open the home page |
+| `Ctrl+R` / `F5` | Reload |
+| `Ctrl+Shift+R` / `Ctrl+Shift+F5` | Reload without using the cache |
+
+### Reading, study, and saved pages
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+Shift+Y` | Open Workspaces |
+| `Ctrl+Shift+L` | Open the reading list |
+| `Ctrl+Shift+F` | Open the focus-session menu |
+| `F7` | Toggle reader mode |
+| `Alt+R` | Open Read aloud |
+| `Ctrl+F` | Find in the current page or viewer |
+| `Ctrl+O` | Open local PDFs |
+| `Ctrl+D` | Bookmark or unbookmark the current page |
+| `Ctrl+Shift+B` | Show or hide the bookmarks bar |
+| `Ctrl+Shift+O` | Open the bookmark library |
+| `Ctrl+Alt+G` | Open or close the site graph |
+| `Ctrl+H` | Open history |
+| `Ctrl+J` | Open downloads |
+| `Ctrl+P` | Print the current web page |
+
+### View and browser tools
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+=` / `Ctrl+Shift+=` | Zoom in |
+| `Ctrl+-` / `Ctrl+0` | Zoom out or reset zoom |
+| `F11` / `F9` | Toggle full screen or Zen mode |
+| `Ctrl+Shift+←` / `Ctrl+Shift+→` | Cycle to the previous or next theme |
+| `Ctrl+Shift+E` | Show or hide the sidebar |
+| `Ctrl+Shift+S` | Open the screenshot editor |
+| `Ctrl+Shift+X` | Toggle picture-in-picture video |
+| `Ctrl+,` | Open Settings |
+| `Ctrl+Shift+Delete` | Open browsing-data settings |
+| `Ctrl+Shift+P` | Open the command palette |
+| `Ctrl+/` | Open the shortcut sheet |
+| `Shift+Esc` | Open the browser task manager |
+| `Alt+F` | Toggle keyboard link hints |
+| `F12` / `Ctrl+Shift+I` | Toggle Developer Tools |
+| `Ctrl+Shift+D` | Open Dev Kit |
+| `Ctrl+Shift+M` | Toggle the responsive viewport |
+| `Ctrl+U` | View page source |
+| `Esc` | Dismiss the current overlay, exit Zen or full screen, or stop loading, depending on context |
+
+### Shortcuts inside tools
+
+| Where | Shortcut | Action |
+| --- | --- | --- |
+| Address bar, command palette, tab search | `↑` / `↓`, `Enter`, `Esc` | Move between suggestions, choose one, or dismiss the list |
+| Find bar | `Enter` / `Shift+Enter` | Next or previous match |
+| Source viewer | `Ctrl+G` / `Alt+Z` | Go to line or toggle line wrapping |
+| Screenshot editor | `Ctrl+Z` / `Ctrl+Y` | Undo or redo |
+| Screenshot editor | `Ctrl+C` / `Ctrl+S` / `Ctrl+Shift+S` | Copy, save, or save as |
+| Screenshot editor | `C`, `P`, `H`, `A`, `R`, `O`, `T`, `B` | Crop, pen, highlighter, arrow, rectangle, ellipse, text, or blur |
+| Screenshot editor | `Enter` / `Esc` while editing text | Apply or cancel the text |
+| Keyboard link hints | Hint letters, `Shift` with the last letter, `Backspace` | Follow the hint, open a link in a new tab, or erase the last letter |
+| Theme editor | `Ctrl+S` / `Esc` | Save or close |
+| CSS editors | `Tab` | Insert indentation |
+| Responsive viewport size field | `Enter` / `Esc` | Apply the size or exit the preview controls |
+| Setup | `←` / `→` | Previous or next setup step |
+| Video Speed Controller plug-in | `D` / `S` / `R` | Increase, decrease, or reset playback speed when the plug-in is enabled |

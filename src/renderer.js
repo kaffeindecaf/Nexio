@@ -2202,7 +2202,7 @@ const SC = {
   'ctrl+w': () => closeTab(active),
   'ctrl+shift+t': reopenClosed,
   'ctrl+l': focusOmni, 'ctrl+k': focusOmni,
-  'ctrl+r': () => reload(), 'f5': () => reload(), 'ctrl+shift+r': () => reload(true),
+  'ctrl+r': () => reload(), 'f5': () => reload(), 'ctrl+shift+r': () => reload(true), 'ctrl+shift+f5': () => reload(true),
   'ctrl+tab': () => cycleTab(1), 'ctrl+shift+tab': () => cycleTab(-1),
   'ctrl+shift+left': () => cycleTheme(-1), 'ctrl+shift+right': () => cycleTheme(1),
   'ctrl+f': openFind,

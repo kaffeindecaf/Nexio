@@ -145,28 +145,115 @@ function nxPeek(url, tab = active) {
 }
 
 /* ------------------------------------------------------------ workspaces: save & restore sets of tabs */
+function nxEditWorkspace(pop, workspace, urls) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'modal ws-edit';
+  dialog.setAttribute('aria-labelledby', 'ws-edit-title');
+  dialog.innerHTML = `<form method="dialog">
+    <h3 id="ws-edit-title">${workspace ? 'Edit workspace' : 'Save workspace'}</h3>
+    <label>Name<input class="inp" name="name" maxlength="80" placeholder="Biology, history project…" required autofocus></label>
+    <label>Reading-list topic<select class="inp" name="topic"></select></label>
+    <div class="row"><button class="btn" type="button" data-cancel>Cancel</button><button class="btn primary" value="save">Save</button></div>
+  </form>`;
+  const form = $('form', dialog);
+  const originalTopic = workspace?.topic || '';
+  const topics = nxRLTopics(nxRL());
+  if (originalTopic && !topics.includes(originalTopic)) topics.unshift(originalTopic);
+  form.elements.name.value = workspace?.name || '';
+  form.elements.topic.append(new Option('No topic', ''), ...topics.map(topic => new Option(topic, topic)));
+  form.elements.topic.value = originalTopic;
+  $('[data-cancel]', dialog).onclick = () => dialog.close();
+  dialog.addEventListener('keydown', e => e.stopPropagation());
+  dialog.addEventListener('close', () => {
+    dialog.remove();
+    if (dialog.returnValue !== 'save' || !pop.isConnected) return;
+    const list = S.settings.workspaces;
+    if (workspace && !list.includes(workspace)) return toast('This workspace changed in another window. Open it again to edit.');
+    const values = { name: form.elements.name.value.trim() || 'Workspace', topic: form.elements.topic.value };
+    if (workspace) Object.assign(workspace, values);
+    else list.push({ ...values, urls, time: Date.now() });
+    saveSettings();
+    nxWorkspaces();
+  }, { once: true });
+  pop.append(dialog);
+  dialog.showModal();
+}
+
+function nxResumeWorkspace(workspace) {
+  const urls = workspace.urls;
+  const topic = workspace.topic;
+  const sources = topic ? nxRL().filter(item => item.topic === topic && /^https?:\/\//i.test(item.url)) : [];
+  const canDefer = url => /^(https?|file):/i.test(url);
+  const el = popover($('#btn-menu'), `<div class="ws ws-resume">
+    <button class="btn sm" type="button" data-w="back">${icon('back')}Workspaces</button>
+    <h4>${esc(workspace.name)}</h4>
+    <fieldset><legend>Tabs to load now</legend><p>Other saved tabs load when you select them.</p>
+      <div class="ws-choices">${urls.map((url, i) => `<label class="ws-choice" title="${esc(url)}">
+        <input type="checkbox" value="${i}" ${i === 0 || !canDefer(url) ? 'checked' : ''} ${!canDefer(url) ? 'disabled' : ''}>
+        <span>${esc(url)}</span></label>`).join('')}</div>
+    </fieldset>
+    <button class="btn primary" type="button" data-w="open-tabs">Open workspace</button>
+    ${topic ? `<section class="ws-sources">
+      <h5>${esc(topic)} sources</h5>
+      ${sources.length ? `<ul>${sources.map((item, i) => `<li><button class="ws-source" type="button" data-source="${i}" title="${esc(item.url)}">${esc(item.title || item.url)}</button>
+        ${item.note ? `<p>${esc(item.note)}</p>` : ''}</li>`).join('')}</ul>` : '<p>No saved pages have this topic yet.</p>'}
+      <div class="ws-actions"><button class="btn sm" type="button" data-w="reading">Open reading list</button>
+      ${sources.length ? '<button class="btn sm" type="button" data-w="copy">Copy source links</button>' : ''}</div>
+    </section>` : ''}
+  </div>`, { cls: 'wspop ws-detail' });
+  $('[data-w=back]', el).onclick = nxWorkspaces;
+  $('[data-w=open-tabs]', el).onclick = () => {
+    const selected = new Set($$('.ws-choice input:checked', el).map(input => +input.value));
+    const first = selected.values().next().value;
+    closePop();
+    const open = new Map(tabs.filter(t => !t.internal && !t.incognito && !t.google && !t.closing).map(t => [t.url, t]));
+    urls.forEach((url, i) => {
+      const tab = open.get(url);
+      if (tab) {
+        if (i === first) activate(tab);
+        else if (selected.has(i)) wakeTab(tab);
+      } else {
+        open.set(url, createTab(url, { background: i !== first, lazy: !selected.has(i), dupCheck: false }));
+      }
+    });
+  };
+  $$('[data-source]', el).forEach(button => button.onclick = () => {
+    closePop();
+    createTab(sources[+button.dataset.source].url);
+  });
+  const reading = $('[data-w=reading]', el);
+  if (reading) reading.onclick = () => nxRLPopover(null, { topic });
+  const copy = $('[data-w=copy]', el);
+  if (copy) copy.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(sources.map(item => `${item.title || item.url}\n${item.url}`).join('\n\n'));
+      toast('Source links copied', 'ok');
+    } catch { toast('Could not copy the source links', 'err'); }
+  };
+  $('[data-w=back]', el).focus();
+}
+
 function nxWorkspaces() {
+  if (S.win?.incognito || active?.incognito || active?.google) return toast('Open Workspaces from a regular tab');
   const s = S.settings;
   const list = s.workspaces || [];
   const el = popover($('#btn-menu'), `<div class="ws"><h4>${icon('layers')}Workspaces</h4>
-    <div class="ws-list">${list.length ? list.map((w, i) => `<div class="ws-row" data-i="${i}"><span class="ws-ic">${esc((w.name || '?')[0].toUpperCase())}</span><span class="ws-t"><b>${esc(w.name)}</b><small>${w.urls.length} tabs · ${new Date(w.time).toLocaleDateString()}</small></span><button class="btn sm" data-w="open">Open</button><button class="icon-btn" data-w="bookmark" title="Save workspace to bookmarks" aria-label="Save ${esc(w.name)} to bookmarks">${icon('bookmark')}</button><button class="icon-btn" data-w="del" title="Delete">${icon('trash')}</button></div>`).join('') : '<div class="ws-none">Save your open tabs as a workspace and bring them all back in one click.</div>'}</div>
+    <div class="ws-list">${list.length ? list.map((w, i) => `<div class="ws-row" data-i="${i}"><span class="ws-t"><b>${esc(w.name)}</b><small>${w.urls.length} tabs${w.topic ? ' · ' + esc(w.topic) : ''}</small></span><button class="btn sm" data-w="open">Open</button><button class="icon-btn" data-w="edit" title="Edit workspace">${icon('edit')}</button><button class="icon-btn" data-w="bookmark" title="Save workspace to bookmarks" aria-label="Save ${esc(w.name)} to bookmarks">${icon('bookmark')}</button><button class="icon-btn" data-w="del" title="Delete workspace">${icon('trash')}</button></div>`).join('') : '<div class="ws-none">Save your open tabs as a workspace for a class or project.</div>'}</div>
     <button class="btn primary wide" id="ws-save">${icon('plus')}Save these ${tabs.filter(t => !t.internal && !t.incognito && !t.google).length} tabs</button></div>`, { cls: 'wspop' });
-  $('#ws-save', el).onclick = async () => {
+  $('#ws-save', el).onclick = () => {
     const urls = tabs.filter(t => !t.internal && !t.incognito && !t.google && t.url).map(t => t.url);
     if (!urls.length) return toast('Open some web pages first');
-    closePop();
-    const r = await modal('Name this workspace', [{ label: 'Name', placeholder: 'School, Gaming, Work…' }], 'Save');
-    if (!r) return;
-    s.workspaces = [...list, { name: r[0] || 'Workspace', urls, time: Date.now() }];
-    saveSettings(); toast(`Workspace “${r[0] || 'Workspace'}” saved`, 'ok');
+    nxEditWorkspace(el, null, urls);
   };
   $$('.ws-row', el).forEach(row => {
     const w = list[+row.dataset.i];
-    $('[data-w=open]', row).onclick = () => { closePop(); w.urls.forEach((u, k) => createTab(u, { background: k > 0 })); toast(`Opened “${w.name}”`, 'ok'); };
+    $('[data-w=open]', row).onclick = () => nxResumeWorkspace(w);
+    $('[data-w=edit]', row).onclick = () => nxEditWorkspace(el, w);
     $('[data-w=bookmark]', row).onclick = () => { closePop(); saveFolderFromTabs(w.urls.map(url => ({ url, title: hostOf(url) || url })), w.name || 'Workspace', false); };
-    $('[data-w=del]', row).onclick = () => { s.workspaces = list.filter(x => x !== w); saveSettings(); row.classList.add('out'); setTimeout(() => row.remove(), dur(220)); };
+    $('[data-w=del]', row).onclick = () => { s.workspaces = s.workspaces.filter(x => x !== w); saveSettings(); nxWorkspaces(); };
   });
 }
+SC['ctrl+shift+y'] = nxWorkspaces;
 
 /* ------------------------------------------------------------ address bar: calculator + paste chip */
 function nxCalc(expr) {
@@ -260,7 +347,7 @@ mainMenu = function () {
   const m = openPop && openPop.el;
   const ref = m && [...$$('.mi', m)].find(b => /Passwords/.test(b.textContent));
   if (!ref) return;
-  const b = document.createElement('button'); b.className = 'mi'; b.innerHTML = `${icon('layers')}<span>Workspaces</span>`;
+  const b = document.createElement('button'); b.className = 'mi'; b.innerHTML = `${icon('layers')}<span>Workspaces</span><span class="k">Ctrl+Shift+Y</span>`;
   b.onclick = () => { closePop(); setTimeout(nxWorkspaces, 30); };
   ref.after(b);
 };
@@ -270,6 +357,6 @@ paletteCommands = function () {
   const next = tabs.find(x => x !== active && !x.internal && x.url);
   return [...nxPalette4(),
     c(nxSplit ? 'Exit split view' : 'Split view with the next tab', 'split', '', () => nxSplit ? nxEndSplit() : (next ? nxSplitWith(next) : toast('Open another web page first'))),
-    c('Workspaces', 'layers', '', nxWorkspaces),
+    c('Workspaces', 'layers', 'Ctrl+Shift+Y', nxWorkspaces),
     c('Full screen', 'expand', 'F11', () => api.win('fullscreen'))];
 };

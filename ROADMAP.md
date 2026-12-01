@@ -122,9 +122,9 @@ Saved items support a review date in the study details editor. The reading list 
 
 **Done when** someone can schedule two sources, find the one due today, and reschedule it without changing either source’s reading status.
 
-### Resume a study session from Workspaces
+### Resume a study session from Workspaces (implemented)
 
-Let a workspace link to a topic in the reading list. On reopen, offer the saved tabs alongside the matching sources and notes. Let users choose the tabs they want first, and keep unused tabs deferred until selected.
+A workspace can link to a reading-list topic. On reopen, matching sources and study notes appear alongside saved tabs. Choose which tabs to load now and leave the others asleep. Copy source titles and URLs or open the reading list filtered to that topic.
 
 **Done when** someone can reopen a workspace after restarting Nexio and continue with the chosen tabs and reading-list sources for that topic.
 
