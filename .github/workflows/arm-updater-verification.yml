@@ -1,0 +1,40 @@
+name: Verify the Nexio updater on Apple Silicon
+on: push
+env:
+  NEXIO_EXPECT_UPDATE: up-to-date
+permissions:
+  contents: read
+  actions: read
+jobs:
+  smoke:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          name: nexio-macos
+          run-id: 46896298468
+          github-token: ${{ github.token }}
+          path: dist
+      - name: Install and start the packaged browser
+        run: |
+          set -euo pipefail
+          sw_vers
+          test "$(uname -m)" = arm64
+          mount="$(mktemp -d)"
+          installed="$(mktemp -d)"
+          trap 'hdiutil detach "$mount" -quiet || true' EXIT
+          hdiutil attach dist/Nexio-*-mac.dmg -readonly -nobrowse -mountpoint "$mount"
+          ditto "$mount/Nexio.app" "$installed/Nexio.app"
+          codesign --verify --deep --strict "$installed/Nexio.app"
+          executable="$installed/Nexio.app/Contents/MacOS/Nexio"
+          architectures="$(lipo -archs "$executable")"
+          grep -qw arm64 <<< "$architectures"
+          grep -qw x86_64 <<< "$architectures"
+          node tests/release-smoke.js "$executable"
+
