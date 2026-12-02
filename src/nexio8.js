@@ -21,6 +21,9 @@ Object.assign(THEMES, {
   matrix: { name: 'Code Rain', bg: '#020804', panel: '#061108', panel2: '#0a1a0d', border: '#123d1b', text: '#c9ffd6', muted: '#5fa06e', accent: '#2bff6b' },
   ocean: { name: 'Deep Sea', bg: '#021018', panel: '#061a26', panel2: '#0a2534', border: '#123c52', text: '#def5ff', muted: '#6f9bb3', accent: '#2ad4ff' },
   sunset: { name: 'Desert Dusk', bg: '#140b0a', panel: '#1d110e', panel2: '#2a1813', border: '#48271c', text: '#fff0e3', muted: '#c19a80', accent: '#ff9a4a' },
+  winter: { name: 'Winter', bg: '#0b1524', panel: '#132338', panel2: '#1c314a', border: '#36516c', text: '#edf7ff', muted: '#a5bcd2', accent: '#aee7ff' },
+  'winter-pine-dark': { name: 'Winter Pine Dark', bg: '#181d1b', panel: '#232926', panel2: '#303833', border: '#49564e', text: '#eff3ef', muted: '#b0bdb4', accent: '#b0c6b5' },
+  'winter-pine-light': { name: 'Winter Pine Light', bg: '#ebeeeb', panel: '#f8faf8', panel2: '#dce4de', border: '#aab8ad', text: '#202923', muted: '#4d6054', accent: '#355840' },
   sakura: { name: 'Sakura', bg: '#160c12', panel: '#1f111a', panel2: '#2a1823', border: '#4a2a3c', text: '#ffeaf3', muted: '#c393ab', accent: '#ff8cc6' },
   'pixel-sakura': { name: 'Kawaii Sakura', bg: '#ffe1ee', panel: '#ffebf3', panel2: '#ffd4e7', border: '#e9a6c5', text: '#54253e', muted: '#82445f', accent: '#a62c63' },
   mono: { name: 'Zinc', bg: '#18181b', panel: '#1f1f23', panel2: '#28282d', border: '#38383f', text: '#f2f2f4', muted: '#9b9ba5', accent: '#d4d4dc' },
@@ -30,6 +33,9 @@ Object.assign(THEMES, {
 });
 Object.assign(THEME_STYLES, { xeno: 'xeno', midnight: 'midnight', purple: 'haze', crimson: 'ember', matrix: 'rain', ocean: 'deepsea', sunset: 'dusk', sakura: 'sakura', mono: 'graphite', light: 'daylight', paper: 'paper' });
 THEME_STYLES['pixel-sakura'] = 'pixel-sakura';
+THEME_STYLES.winter = 'winter';
+THEME_STYLES['winter-pine-dark'] = 'winter-pine-dark';
+THEME_STYLES['winter-pine-light'] = 'winter-pine-light';
 // people already on one of these themes get the new palette once (custom colours are left alone)
 (function nxThemeMigrate() {
   const iv = setInterval(() => {
@@ -45,22 +51,44 @@ THEME_STYLES['pixel-sakura'] = 'pixel-sakura';
 })();
 
 /* ------------------------------------------------------------ the scene each theme gets on "Auto" */
-const NX_SCENE_OF = { vice: 'synthwave', lagoon: 'lagoon', plaza: 'plaza', wave: 'deepwave', xeno: 'constellation', midnight: 'city', haze: 'nebula', ember: 'embers', rain: 'coderain', deepsea: 'deepsea', dusk: 'dunes', sakura: 'petals', 'pixel-sakura': 'pixel-sakura', graphite: 'wireframe', daylight: 'orbs', paper: 'planes' };
+const NX_SCENE_OF = {
+  vice: 'synthwave', lagoon: 'lagoon', plaza: 'plaza', wave: 'deepwave', xeno: 'constellation', midnight: 'city',
+  haze: 'nebula', ember: 'embers', rain: 'coderain', deepsea: 'deepsea', dusk: 'dunes', winter: 'snowfall',
+  'winter-pine-dark': 'pine-snow', 'winter-pine-light': 'pine-snow', sakura: 'petals', 'pixel-sakura': 'pixel-sakura',
+  graphite: 'wireframe', daylight: 'orbs', paper: 'planes'
+};
 nxLiveKind = function () {
   const s = S.settings;
   if (s.perfMode === 'extreme' || +s.animSpeed === 0) return null;
   const k = s.liveWallpaper || 'auto';
   if (k === 'off') return null;
+  if (k === 'auto' && S.info.platform === 'linux' && s.perfMode !== 'silky') return null;
   const st = THEME_STYLES[s.theme];
   if (k === 'auto' && (st === 'p5' || st === 'pocket')) return null;
   const scene = k === 'auto' ? NX_SCENE_OF[st] || 'constellation' : k;
-  return scene === 'pixel-sakura' && reducedMotion.matches ? null : scene;
+  return reducedMotion.matches && ['pixel-sakura', 'snowfall', 'pine-snow'].includes(scene) ? null : scene;
 };
 
 /* ------------------------------------------------------------ the scenes */
 if (typeof FX === 'object' && FX.register) {
   const R = FX.rnd;
   const off = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+
+  FX.register('snowfall', (st, g, w, h, t) => {
+    st.flakes ||= Array.from({ length: 64 }, () => ({
+      x: R(0, 1), y: R(0, 1), radius: R(.6, 2), speed: R(10, 30), phase: R(0, 2 * Math.PI)
+    }));
+    g.clearRect(0, 0, w, h);
+    g.fillStyle = 'rgba(225, 246, 255, .55)';
+    g.beginPath();
+    for (const flake of st.flakes) {
+      const x = flake.x * w + Math.sin(t / 2500 + flake.phase) * 14;
+      const y = (flake.y * (h + 8) + t * flake.speed / 1000) % (h + 8) - 4;
+      g.moveTo(x + flake.radius, y);
+      g.arc(x, y, flake.radius, 0, 2 * Math.PI);
+    }
+    g.fill();
+  });
 
   // Midnight City: a skyline with lit windows, a moon, drifting clouds and blinking plane lights
   FX.register('city', (st, g, w, h, t) => {
@@ -283,7 +311,7 @@ renderSettings = function (el) {
   $$('.theme[data-theme]', el).forEach(b => { const pv = $('.pv', b); if (pv) pv.classList.add('pv-' + b.dataset.theme); });
   const live = $('#nx-live', el);
   if (live && !live.querySelector('[value=city]')) {
-    const extra = [['city', 'Midnight city'], ['nebula', 'Nebula'], ['embers', 'Embers'], ['coderain', 'Code rain'], ['deepsea', 'Deep sea'], ['dunes', 'Desert dunes'], ['petals', 'Cherry blossoms'], ['pixel-sakura', 'Pixel sakura'], ['wireframe', 'Wireframe'], ['harmonograph', 'Harmonograph'], ['torus', 'Torus mesh'], ['orbs', 'Pastel orbs'], ['planes', 'Paper planes'], ['lagoon', 'Tropical lagoon'], ['deepwave', 'Deep wave'], ['plaza', 'Bubbles']];
+    const extra = [['city', 'Midnight city'], ['nebula', 'Nebula'], ['embers', 'Embers'], ['coderain', 'Code rain'], ['deepsea', 'Deep sea'], ['dunes', 'Desert dunes'], ['snowfall', 'Snowfall'], ['petals', 'Cherry blossoms'], ['pixel-sakura', 'Pixel sakura'], ['wireframe', 'Wireframe'], ['harmonograph', 'Harmonograph'], ['torus', 'Torus mesh'], ['orbs', 'Pastel orbs'], ['planes', 'Paper planes'], ['lagoon', 'Tropical lagoon'], ['deepwave', 'Deep wave'], ['plaza', 'Bubbles']];
     const offOpt = live.querySelector('[value=off]');
     extra.forEach(([v, l]) => { const o = document.createElement('option'); o.value = v; o.textContent = l; o.selected = S.settings.liveWallpaper === v; live.insertBefore(o, offOpt); });
   }

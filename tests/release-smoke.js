@@ -56,13 +56,13 @@ async function probe(existing) {
     socket = new WebSocket(target.webSocketDebuggerUrl);
     await once(socket, 'open', { signal: AbortSignal.timeout(5000) });
     let nextId = 0;
-    async function evaluate(expression) {
+    async function evaluate(expression, timeoutMs = 5000) {
       const id = ++nextId;
       return new Promise((resolve, reject) => {
         const timeout = setTimeout(() => {
           socket.removeEventListener('message', receive);
           reject(new Error('Nexio chrome did not answer the smoke test'));
-        }, 5000);
+        }, timeoutMs);
         function receive(event) {
           const message = JSON.parse(event.data);
           if (message.id !== id) return;
@@ -85,6 +85,32 @@ async function probe(existing) {
       if (!ready) await delay(200);
     }
     assert.ok(ready, 'Nexio chrome must finish startup');
+    const expectedUpdate = process.env.NEXIO_EXPECT_UPDATE;
+    if (!existing && expectedUpdate) {
+      const update = await evaluate('api.checkUpdate()', 20000);
+      if (expectedUpdate === 'up-to-date') {
+        assert.deepEqual(update, { upToDate: true });
+      } else {
+        assert.equal(update.version, expectedUpdate, JSON.stringify(update));
+        assert.equal(update.prerelease, true);
+        assert.equal(update.verification, 'github');
+        assert.ok(update.packages.length, 'GitHub must offer an installer for this platform');
+      }
+      console.log('Packaged updater checked the live Nexio GitHub releases.');
+    }
+    if (process.platform === 'darwin') {
+      const glass = await evaluate(`(async () => {
+        const appearance = { matWindow: 'mica', blur: 'light', perfMode: 'balanced' };
+        const native = await api.windowMaterial(appearance);
+        const extreme = await api.windowMaterial({ ...appearance, perfMode: 'extreme' });
+        await api.windowMaterial(appearance);
+        const search = document.getElementById('omnibox');
+        return { material: native.material, extreme: extreme.material,
+          glass: document.body.classList.contains('mac-glass'),
+          radius: getComputedStyle(search).borderTopLeftRadius };
+      })()`);
+      assert.deepEqual(glass, { material: 'vibrancy', extreme: 'solid', glass: true, radius: '999px' });
+    }
     const result = await evaluate('(async () => {' +
       'const marker = (b) => b.url === "https://example.test/";' +
       'const data = await api.storeGet();' +

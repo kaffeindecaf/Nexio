@@ -28,16 +28,18 @@ jobs:
       - run: npm ci
       - run: node --test tests/passwords.test.js tests/open-arguments.test.js tests/extensions.test.js tests/tor-control.test.js tests/system-memory.test.js tests/site-permissions.test.js tests/proxy-settings.test.js tests/release-metadata.test.js tests/update-check.test.js tests/window-material.test.js tests/session-clear.test.js tests/private-session.test.js tests/adblock-parse.test.js tests/fx-live.test.js tests/bounded-fetch.test.js tests/safe-json.test.js tests/tab-time-machine.test.js tests/json-compare-diff.test.js tests/json-compare.test.js
       - run: node --test tests/site-graph.test.js tests/notebook.test.js tests/tor-bridges.test.js tests/light-glass.test.js
-      - run: npm run dist
-        if: github.ref_type != 'tag'
       - name: Embed the public update key
         if: github.ref_type == 'tag'
         env:
           RELEASE_GPG_PUBLIC_KEY: ${{ vars.RELEASE_GPG_PUBLIC_KEY }}
           RELEASE_GPG_FINGERPRINT: ${{ vars.RELEASE_GPG_FINGERPRINT }}
         run: node build/embed-update-key.js
+      # v2.10.0 has publisher-signed metadata and a Windows installer without Authenticode.
+      - name: Build the Windows installer without Authenticode
+        if: github.ref_type != 'tag' || github.ref_name == 'v2.10.0'
+        run: npm run dist
       - name: Build and verify the signed installer
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' && github.ref_name != 'v2.10.0'
         env:
           WIN_CSC_LINK: ${{ secrets.WINDOWS_CERT }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
@@ -104,9 +106,14 @@ jobs:
             dist/*.tar.gz
           if-no-files-found: error
 
+  macos:
+    uses: ./.github/workflows/macos.yml
+    with:
+      package_only: ${{ inputs.package_only == true }}
+
   release:
     if: github.ref_type == 'tag'
-    needs: [windows, linux]
+    needs: [windows, linux, macos]
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -118,6 +125,7 @@ jobs:
       - uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
         with:
           node-version: 24
+      - run: npm ci --omit=dev --ignore-scripts
       - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
         with:
           path: artifacts
@@ -153,6 +161,12 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           version="${RELEASE_TAG#v}"
-          gh release create "$RELEASE_TAG" --verify-tag --generate-notes \
-            Nexio-Setup.exe "Nexio-$version.AppImage" "Nexio-$version.tar.gz" \
+          channel=(--latest)
+          if [[ "$version" == *-* ]]; then channel=(--prerelease --latest=false); fi
+          notes=()
+          if [[ "$version" == '2.10.0' ]]; then
+            notes=(--notes 'Nexio signs the update manifest and checksums with its OpenPGP key. The Windows installer has no Authenticode signature, and the macOS app uses ad hoc signing.')
+          fi
+          gh release create "$RELEASE_TAG" --verify-tag --title "Nexio $version" --generate-notes "${channel[@]}" "${notes[@]}" \
+            Nexio-Setup.exe "Nexio-$version.AppImage" "Nexio-$version.tar.gz" "Nexio-$version-mac.dmg" \
             SHA256SUMS SHA256SUMS.asc update-manifest.json update-manifest.json.asc

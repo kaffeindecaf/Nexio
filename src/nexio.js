@@ -149,7 +149,7 @@ applyTheme = function (k) {
 function nxSetPerf(mode) {
   const s = S.settings;
   s.perfMode = mode;
-  const acrylic = s.blur === 'heavy' ? 'heavy' : 'light';
+  const acrylic = ['clear', 'heavy'].includes(s.blur) ? s.blur : 'light';
   if (mode === 'extreme') Object.assign(s, { sleepMinutes: 3, tabPreviews: false, glow: false, blur: 'off', ntBlobs: false, ntGrid: false, ripple: false, splash: false, closeAnimation: false, pauseWhenUnfocused: true });
   if (mode === 'silky') Object.assign(s, { sleepMinutes: 30, tabPreviews: true, glow: true, blur: acrylic, ntBlobs: true, ntGrid: true, ripple: true, splash: true, closeAnimation: true, animSpeed: Math.max(1, +s.animSpeed || 1) });
   if (mode === 'balanced') Object.assign(s, { sleepMinutes: 15, tabPreviews: true, glow: true, blur: acrylic, ntBlobs: true, ntGrid: false, ripple: false, splash: true, closeAnimation: true });

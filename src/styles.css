@@ -764,7 +764,7 @@ body:not(.light) { color-scheme: dark; }
 @keyframes fade-in { from { opacity: 0; } }
 @keyframes fade-out { to { opacity: 0; } }
 @keyframes fade-up { from { opacity: 0; transform: translateY(8px); } }
-@keyframes page-in { from { opacity: 0; transform: translateY(14px) scale(.99); filter: blur(3px); } }
+@keyframes page-in { from { opacity: 0; transform: translateY(10px); } }
 @keyframes drop-down { from { opacity: 0; transform: translateY(-8px) scaleY(.92); } }
 @keyframes pop-open { from { opacity: 0; transform: translateY(-3px); } }
 @keyframes pop-close { to { opacity: 0; } }
@@ -1712,7 +1712,7 @@ html.theme-fading::view-transition-new(root) { animation: nx-theme-fade var(--th
 /* ---------------- setup wizard */
 #onb { position: fixed; inset: 0; z-index: 1500; display: grid; place-items: center; background: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--accent) 18%, var(--bg)), var(--bg) 70%); animation: fade-in calc(var(--anim) * 400ms) ease; zoom: var(--ui-zoom); }
 #onb.out { animation: onb-out calc(var(--anim) * 450ms) var(--ease) forwards; }
-@keyframes onb-out { to { opacity: 0; transform: scale(1.04); filter: blur(6px); } }
+@keyframes onb-out { to { opacity: 0; } }
 .onb-bg { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .35; }
 .onb-card { position: relative; width: min(760px, calc(100vw - 32px)); min-height: 470px; display: flex; flex-direction: column; padding: 30px 34px 20px; border-radius: var(--radius-lg); background: var(--panel); border: 1px solid var(--border); box-shadow: 0 24px 60px -24px rgba(0,0,0,.65); animation: fade-in calc(var(--anim) * 300ms) var(--ease); }
 .onb-body { flex: 1; }
@@ -2474,6 +2474,25 @@ body.light .sv-page { --sv-tag: #1259c3; --sv-attr: #7b3fbf; --sv-str: #1a7f37; 
 .pv.pv-plaza { background: repeating-linear-gradient(180deg, #fafbfc 0 4px, #e6eaee 4px 5px) !important; }
 .pv.pv-deepwave { background: radial-gradient(ellipse at 50% 120%, #1a4fb8, #04123c 70%) !important; }
 .pv.pv-pocket { background: #9bbc0f radial-gradient(#8bac0f 1px, transparent 1.4px) 0 0 / 5px 5px !important; }
+.th-winter .nt, .th-winter .mk-page, .pv.pv-winter {
+  --winter-scene:
+    radial-gradient(ellipse 95% 40% at 20% 130%, #527593 98%, #b3d8ed 99%, transparent 100%),
+    radial-gradient(ellipse 92% 43% at 96% 132%, #365672 98%, #7babc8 99%, transparent 100%),
+    radial-gradient(circle at 79% 19%, #edf7ff var(--winter-moon, 6px), #8dc6eb calc(var(--winter-moon, 6px) + 1px), transparent calc(var(--winter-moon, 6px) * 2.7)),
+    radial-gradient(circle at 23% 32%, #def4ff66 .7px, transparent 1.4px) 0 0 / 107px 83px,
+    radial-gradient(circle at 66% 57%, #def4ff40 1px, transparent 1.8px) 0 0 / 149px 121px,
+    radial-gradient(ellipse at 70% 8%, #305675, transparent 70%),
+    linear-gradient(180deg, #0b1524, #1d3851);
+}
+.th-winter:not(.incog-mode, .has-bg) .nt:not(:has(.nt-bgimg)),
+.th-winter .mk-page {
+  background: var(--winter-scene);
+}
+.pv.pv-winter { background: var(--winter-scene) !important; }
+.th-winter .nt { --winter-moon: 22px; }
+.th-winter .nt-center { z-index: 1; }
+.th-winter .nt-logo { filter: drop-shadow(0 0 18px #aee7ff59); }
+
 .mk-page { transition: background var(--d3); }
 .th-midnight .mk-page { background: linear-gradient(180deg, #050816, #1b2a66); } .th-haze .mk-page { background: radial-gradient(ellipse at 70% 20%, #2a1450, #07040e); }
 .th-ember .mk-page { background: linear-gradient(180deg, #0b0505, #5c180a); } .th-rain .mk-page { background: repeating-linear-gradient(90deg, #020804 0 6px, #0d3a18 6px 7px); }

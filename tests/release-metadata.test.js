@@ -12,7 +12,8 @@ const version = '2.9.1';
 const assets = {
   'windows-nsis-x64': 'Nexio-Setup.exe',
   'linux-appimage-x64': 'Nexio-2.9.1.AppImage',
-  'linux-tar-x64': 'Nexio-2.9.1.tar.gz'
+  'linux-tar-x64': 'Nexio-2.9.1.tar.gz',
+  'macos-dmg-universal': 'Nexio-2.9.1-mac.dmg'
 };
 
 async function fixture(t) {
@@ -22,7 +23,7 @@ async function fixture(t) {
   return directory;
 }
 
-test('the manifest binds a release version to all three package digests', async t => {
+test('the manifest binds a release version to every platform package digest', async t => {
   const directory = await fixture(t);
   await writeReleaseMetadata(directory, version, 'v' + version);
   const manifest = JSON.parse(await fs.readFile(path.join(directory, 'update-manifest.json'), 'utf8'));
@@ -44,4 +45,16 @@ test('a mistagged release or incomplete package set cannot produce metadata', as
   await fs.unlink(path.join(directory, assets['windows-nsis-x64']));
   await assert.rejects(writeReleaseMetadata(directory, version, 'v' + version), { code: 'ENOENT' });
   await assert.rejects(fs.access(path.join(directory, 'update-manifest.json')), { code: 'ENOENT' });
+});
+
+test('a prerelease tag binds the prerelease versions in the package names', async t => {
+  const directory = await fixture(t);
+  const preview = version + '-rc.2';
+  for (const name of Object.values(assets)) {
+    if (name.includes(version)) await fs.rename(path.join(directory, name), path.join(directory, name.replace(version, preview)));
+  }
+  await writeReleaseMetadata(directory, preview, 'v' + preview);
+  const manifest = JSON.parse(await fs.readFile(path.join(directory, 'update-manifest.json'), 'utf8'));
+  assert.equal(manifest.version, preview);
+  assert.equal(manifest.assets['macos-dmg-universal'].name, `Nexio-${preview}-mac.dmg`);
 });

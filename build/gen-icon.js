@@ -1,11 +1,12 @@
-// Generates build/icon.png (256x256, black & white) with no dependencies.
+// Generates the 256px app icon or a 512px source for macOS ICNS.
 // Same mark as the in-app logo: a solid globe with a slanted "E" cut out of it,
 // and an orbit ring that passes behind the globe at the top and in front at the bottom.
 const zlib = require('zlib');
 const fs = require('fs');
 const path = require('path');
 
-const N = 256, SS = 5, K = N / 64; // the mark is designed on a 64x64 grid
+const mac = process.argv.includes('--mac');
+const N = mac ? 512 : 256, SS = 5, K = N / 64; // the mark is designed on a 64x64 grid
 const px = Buffer.alloc(N * N * 4);
 
 const C = 32, R = 19;                       // globe
@@ -39,9 +40,9 @@ function orbit(x, y) {
 }
 
 function sample(X, Y) {
-  if (!inRR(X, Y, 6, 6, 250, 250, 58)) return null; // outside the app tile
   const x = X / K, y = Y / K;
-  const bg = Math.round(24 - 16 * Math.hypot(X - 60, Y - 40) / 330);
+  if (!inRR(x * 4, y * 4, 6, 6, 250, 250, 58)) return null; // outside the app tile
+  const bg = Math.round(24 - 16 * Math.hypot(x * 4 - 60, y * 4 - 40) / 330);
   const o = orbit(x, y);
   const inGlobe = Math.hypot(x - C, y - C) <= R;
   if (o.d < LINE && (o.front || !inGlobe)) return 255;                 // orbit line (back half hidden by globe)
@@ -77,5 +78,6 @@ ihdr.writeUInt32BE(N, 0); ihdr.writeUInt32BE(N, 4); ihdr[8] = 8; ihdr[9] = 6;
 const raw = Buffer.alloc(N * (N * 4 + 1));
 for (let y = 0; y < N; y++) px.copy(raw, y * (N * 4 + 1) + 1, y * N * 4, (y + 1) * N * 4);
 const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
-fs.writeFileSync(path.join(__dirname, 'icon.png'), png);
-console.log('icon.png written');
+const filename = mac ? 'icon-mac.png' : 'icon.png';
+fs.writeFileSync(path.join(__dirname, filename), png);
+console.log(filename + ' written');

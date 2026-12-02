@@ -2,7 +2,11 @@
 
 Do this before you install an update.
 
-Nexio checks `kaffeindecaf/Nexio` for a newer stable release in the background after startup. It uses the browser's proxy configuration and sends neither browsing cookies nor credentials with the check. You can also use **Settings → About → Check for updates**. When Nexio can verify the release manifest with its packaged public key, **Download update** verifies the package size and digest before saving it. Use a local downloads folder and a new file name. An unsigned release or a build without a trusted key offers **View release**. For packages downloaded from the release page, use the steps below.
+Nexio checks `kaffeindecaf/Nexio` for newer stable releases and prereleases with a published package for your platform. It runs a background check after startup and offers **Settings → About → Check for updates**. Checks use the browser's proxy configuration and send neither browsing cookies nor credentials.
+
+**Download update** verifies the package size and SHA-256 digest before saving it. Builds with a trusted release key use the publisher-signed manifest and offer **View release** for legacy unsigned releases. Builds without an embedded key use the checksum published by GitHub when available. Choose a local downloads folder and a new file name.
+
+For signed packages downloaded from the release page, use the steps below.
 
 1. From the release page, download the asset you want plus `SHA256SUMS` and `SHA256SUMS.asc`.
 2. Get the release public key and confirm its fingerprint through a channel the maintainers control before you import it.
@@ -17,7 +21,7 @@ Only continue if GPG reports a valid signature from the expected key and your as
 
 Signed releases also publish `update-manifest.json` and `update-manifest.json.asc`. The manifest records the release version, package sizes, and the same SHA-256 digests by package type. Use `gpg --verify update-manifest.json.asc update-manifest.json` to verify the version and digest together.
 
-On Windows, check the installer's signature in PowerShell 7. Expect `Valid` and compare the second line with the SHA-256 certificate fingerprint published by the maintainers for that release.
+Nexio 2.10.0 uses OpenPGP-signed checksums and an update manifest. Its Windows installer has no Authenticode signature, so Windows may show a SmartScreen warning. For installers with an Authenticode signature, run the following command in PowerShell 7. Expect `Valid` and compare the second line with the certificate fingerprint published for that release.
 
 ```powershell
 $signature = Get-AuthenticodeSignature .\Nexio-Setup.exe
@@ -27,4 +31,4 @@ if ($signature.Status -eq 'Valid') {
 }
 ```
 
-Close Nexio before running the new installer with the same installation scope on Windows, or replacing the AppImage or extracted program files on Linux. An in-place upgrade under the same OS account and profile keeps browser settings, browsing data, persistent cookies, and the OS-encrypted password vault in the existing profile directory. If the executable path changed on Linux, run the [desktop integration script](linux.md) again.
+Close Nexio before updating. Use the same installation scope on Windows, replace Nexio in Applications from the new DMG on macOS, or replace the AppImage or extracted files on Linux. An in-place upgrade under the same OS account keeps your existing profile. If the executable path changed on Linux, run the [desktop integration script](linux.md) again.

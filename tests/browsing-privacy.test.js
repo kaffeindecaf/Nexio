@@ -2,7 +2,16 @@
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { trimReferrer } = require('../lib/browsing-privacy');
+const { trimReferrer, isDetailedUAHint } = require('../lib/browsing-privacy');
+
+test('identifies detailed User-Agent client hints without changing the basic set', () => {
+  for (const header of ['Sec-CH-UA-Full-Version-List', 'SEC-CH-UA-Platform-Version', 'sec-ch-ua-model', 'sec-ch-ua-arch']) {
+    assert.equal(isDetailedUAHint(header), true);
+  }
+  for (const header of ['Sec-CH-UA', 'Sec-CH-UA-Platform', 'Sec-CH-UA-Mobile', 'User-Agent', 'Cookie']) {
+    assert.equal(isDetailedUAHint(header), false);
+  }
+});
 
 test('Tor mode keeps same-origin referrers and strips cross-origin referrers', () => {
   const ref = 'https://example.test/secret';

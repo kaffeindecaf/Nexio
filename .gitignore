@@ -1,5 +1,6 @@
 node_modules/
 dist/
+/build/icon-mac.png
 lib/update-public-key.json
 out/
 *.log
@@ -13,3 +14,4 @@ tests/out/
 
 # Local security audit findings
 /securityreport.md
+/nexio-site/downloads/*.dmg

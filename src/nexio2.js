@@ -360,7 +360,7 @@ $('#url').addEventListener('input', () => {
   const seq = ++nxSugSeq;
   if (!S.settings.searchSuggest || active?.incognito || active?.google || !q || tabSearchQuery(q) !== null || /^[a-z]+:\/\//i.test(q) || q.length > 120) return;
   debounce('sug', async () => {
-    if (seq !== nxSugSeq || $('#url').value.trim() !== q) return;
+    if (seq !== nxSugSeq || $('#url').value.trim() !== q || active?.incognito || active?.google) return;
     const list = await api.suggest(q, active && active.incognito).catch(() => []);
     if (seq !== nxSugSeq || $('#url').value.trim() !== q || !$('#suggest').classList.contains('show') || !list.length) return;
     const engine = (ENGINES[S.settings.searchEngine] || ENGINES.google);
@@ -474,7 +474,8 @@ toggleBookmark = function () {
 /* ------------------------------------------------------------ theme crossfade */
 let nxThemeTransition;
 function nxFadeTheme(change) {
-  if (!document.startViewTransition || !+S.settings.animSpeed || S.settings.perfMode === 'extreme' ||
+  if (!document.startViewTransition || !+S.settings.animSpeed || S.settings.perfMode === 'extreme' || S.info.windows10 ||
+      (S.info.platform === 'linux' && S.settings.perfMode !== 'silky') ||
       matchMedia('(prefers-reduced-motion: reduce)').matches) return change();
   const root = document.documentElement;
   nxThemeTransition?.skipTransition();

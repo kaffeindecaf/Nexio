@@ -104,6 +104,7 @@ function hydrateIcons(root = document) {
 const ENGINES = {
   google: { name: 'Google', url: 'https://www.google.com/search?q=%s' },
   duckduckgo: { name: 'DuckDuckGo', url: 'https://duckduckgo.com/?q=%s' },
+  duckduckgoLite: { name: 'DuckDuckGo Lite', url: 'https://lite.duckduckgo.com/lite/?q=%s' },
   bing: { name: 'Bing', url: 'https://www.bing.com/search?q=%s' },
   brave: { name: 'Brave Search', url: 'https://search.brave.com/search?q=%s' },
   startpage: { name: 'Startpage', url: 'https://www.startpage.com/do/search?q=%s' },
@@ -134,8 +135,9 @@ const DEFAULT_SETTINGS = {
   animSpeed: 1, splash: true, glow: false, blur: 'light', ntBlobs: false, ntGrid: false, ripple: false,
   toolbarLabels: false, showBookmarksBar: true, showStatusBar: true, tabWidth: 190, compact: false,
   searchEngine: 'google', homepage: 'emi://newtab', startup: 'newtab',
-  adblock: true, dnt: true, slop: false, slopSound: false, slopFacts: true, askDownload: false, closeWindowOnLastTab: false,
-  sleepMinutes: 15, lazyRestore: true, pauseWhenUnfocused: true, tabPreviews: true, closeAnimation: true, incognitoTheme: true,
+  adblock: true, blockTrackingPings: true, dnt: true, slop: false, slopSound: false, slopFacts: true, askDownload: false, closeWindowOnLastTab: false,
+  sleepMinutes: 15, lazyRestore: true, pauseWhenUnfocused: true, tabPreviews: true, tabPreviewImages: 'auto',
+  linuxDisplayBackend: 'auto', closeAnimation: true, incognitoTheme: true,
   greeting: '', showClock: false, clock24: true, ntBg: '',
   speedDial: [
     { t: 'YouTube', u: 'https://www.youtube.com' },
@@ -221,6 +223,7 @@ const UI_SCALES = [80, 85, 90, 95, 100, 105, 110, 115, 120, 125, 130, 135, 140, 
 
 function applySettings() {
   const s = S.settings, r = document.documentElement.style, b = document.body;
+  b.classList.toggle('linux-light-effects', S.info.platform === 'linux' && s.perfMode !== 'silky');
   for (const [k, v] of Object.entries(s.colors)) if (/^#/.test(v)) r.setProperty('--' + k, v);
   for (const st of Object.values(THEME_STYLES)) b.classList.toggle('th-' + st, THEME_STYLES[s.theme] === st);
   r.setProperty('--accent-rgb', hexToRgb(s.colors.accent).join(', '));
@@ -235,8 +238,8 @@ function applySettings() {
   b.classList.toggle('no-anim', dur(1) === 0);
   b.classList.toggle('glow', !!s.glow);
   // Older profiles stored the acrylic setting as a boolean.
-  if (s.blur !== 'heavy') s.blur = s.blur === false || s.blur === 'off' ? 'off' : 'light';
-  b.classList.toggle('blur', s.blur !== 'off' && s.perfMode !== 'extreme');
+  if (!['off', 'clear', 'light', 'heavy'].includes(s.blur)) s.blur = s.blur === false ? 'off' : 'light';
+  b.classList.toggle('blur', ['light', 'heavy'].includes(s.blur) && s.perfMode !== 'extreme');
   b.classList.toggle('no-labels', !s.toolbarLabels);
   b.classList.toggle('hide-bookmarks', !s.showBookmarksBar);
   b.classList.toggle('hide-status', !s.showStatusBar);
@@ -267,8 +270,10 @@ function toast(msg, kind = '', ms = 2600, key) {
 }
 
 function updateMessage(update) {
-  return update.packages.length ? `Nexio ${update.version} is available.` :
-    `Nexio ${update.version} is available on GitHub.`;
+  const release = update.prerelease ? `Nexio ${update.version} prerelease` : `Nexio ${update.version}`;
+  if (!update.packages.length) return `${release} is available on GitHub.`;
+  return update.verification === 'github' ? `${release} is available. The download is checked against GitHub’s SHA-256 checksum.` :
+    `${release} is available.`;
 }
 
 async function saveNexioUpdate(target, status, update) {
@@ -568,6 +573,8 @@ setInterval(() => {
 
 /* --- tab hover previews --- */
 let pvTimer = null, pvTab = null, pvRequest = null;
+const tabPreviewImages = () => S.settings.tabPreviewImages === 'on' ||
+  (S.settings.tabPreviewImages !== 'off' && !S.info.windows10);
 function showPreview(t) {
   if (t.closing || dragTab) return;
   hidePreview();
@@ -580,7 +587,7 @@ function showPreview(t) {
   $('.tp-t', pv).textContent = t.title || 'New Tab';
   $('.tp-u', pv).textContent = (t.internal ? 'emi://' + t.internal : hostOf(t.url) || t.url) + (t.sleeping ? '  ·  sleeping' : '') + (t.incognito ? '  ·  incognito' : '');
   pv.classList.add('show');
-  if (!t.internal && t.ready && t !== active) {
+  if (tabPreviewImages() && !t.internal && t.ready && t !== active) {
     const view = t.view;
     const request = pvRequest = {};
     api.tabPreview(view.getWebContentsId()).then(b => {
@@ -1250,10 +1257,11 @@ function vpnFormHtml() {
   const progress = S.vpnBusy ? S.torProgress : null;
   const disabled = S.vpnBusy ? 'disabled' : '';
   const torModes = [
-    ['auto', 'Automatic (direct, then bridges)'],
+    ['auto', 'Automatic (last working route first)'],
     ['bridges', 'Bridges only (automatic fallback)'],
     ['direct', 'Direct Tor only'],
-    ['bridge', 'Snowflake only'],
+    ['bridge', 'Snowflake only (two bridges)'],
+    ['webtunnel', 'WebTunnel only'],
     ['obfs4', 'obfs4 only'],
     ['meek_lite', 'meek HTTPS only'],
     ['custom', 'Custom bridges only']
@@ -1277,11 +1285,11 @@ function vpnFormHtml() {
           ${torModes.map(([id, label]) => `<option value="${id}" ${torMode === id ? 'selected' : ''}>${label}</option>`).join('')}
         </select>
       </label></div>
-      ${['auto', 'bridges', 'custom'].includes(torMode) ? `<div class="full">
+      ${['auto', 'bridges', 'custom', 'webtunnel'].includes(torMode) ? `<div class="full">
         <label>Custom Tor bridges
           <textarea class="inp" data-v="torBridges" rows="3" maxlength="12000" autocomplete="off" spellcheck="false" ${disabled}>${esc(v.torBridges)}</textarea>
         </label>
-        <div class="vpn-note">Paste one obfs4 or WebTunnel bridge per line. Nexio tries these before the built-in Snowflake, obfs4 and meek routes.</div>
+        <div class="vpn-note">Paste one obfs4 or WebTunnel bridge per line. Automatic modes retry the last working route first, then try the remaining routes.</div>
       </div>` : ''}
       </div>
       ${!S.torAvailable ? '<div class="vpn-note">Install Tor on Linux or reinstall Nexio on Windows.</div>'
@@ -1993,7 +2001,7 @@ function renderSettings(el) {
         ${optToggle('monoUrl', 'Code-style address bar', 'Use a monospace font in the address bar (Xeno vibes)')}
         ${optSelect('uiScale', 'Interface scale', 'Scales tabs, toolbar, menus and internal pages.', UI_SCALES.map(scale => [scale, scale === 100 ? '100% (Default)' : scale + '%']), 'num')}
         ${optToggle('glow', 'Glow effects', 'Soft accent glow on hover / focus')}
-        ${optSelect('blur', 'Acrylic', 'Light frosts overlays. Heavy adds a window backdrop on supported Windows systems when the window material allows it.', [['off', 'Off'], ['light', 'Light'], ['heavy', 'Heavy']])}
+        ${optSelect('blur', 'Glass blur', 'Set the amount of blur for glass surfaces.', [['off', 'Off'], ['light', 'Light'], ['heavy', 'Heavy']])}
         ${optToggle('incognitoTheme', 'Incognito theme', 'Switch to the dark violet “ghost” look whenever an incognito tab is active')}
       </section>
       <section class="card" id="sec-animations"><h2>${icon('sparkle')}Animations</h2>
@@ -2021,21 +2029,28 @@ function renderSettings(el) {
         <div class="sd-list" id="sd-list">${s.speedDial.map((x, i) => `<div class="sd-item" style="animation-delay:${dur(i * 20)}ms"><input class="inp" data-sd="${i}" data-f="t" value="${esc(x.t)}" style="width:160px"><input class="inp" data-sd="${i}" data-f="u" value="${esc(x.u)}"><button class="icon-btn" data-sdu="${i}" title="Move up">${icon('up')}</button><button class="icon-btn" data-sdd="${i}" title="Remove">${icon('trash')}</button></div>`).join('')}</div>
       </section>
       <section class="card" id="sec-browsing"><h2>${icon('compass')}Browsing</h2>
-        ${optSelect('searchEngine', 'Search engine', 'Used by the address bar and new tab', Object.entries(ENGINES).map(([k, v]) => [k, v.name]))}
+        ${optSelect('searchEngine', 'Search engine', 'Used by the address bar and new tab. DuckDuckGo Lite loads a simpler results page on slow connections.', Object.entries(ENGINES).map(([k, v]) => [k, v.name]))}
         ${optText('homepage', 'Home page', 'emi://newtab or any address', 'emi://newtab')}
         ${optSelect('startup', 'On startup', '', [['newtab', 'Open the new tab page'], ['home', 'Open the home page'], ['restore', 'Continue where you left off']])}
         ${optToggle('adblock', 'Block ads & trackers', 'Built-in blocker for common ad and tracking networks')}
+        ${optToggle('blockTrackingPings', 'Block tracking pings', 'Blocks link-audit pings and site beacons. Always on while using Tor.')}
         ${optToggle('dnt', 'Send “Do Not Track”', 'Asks sites not to track you (DNT + Global Privacy Control)')}
         ${optToggle('askDownload', 'Ask where to save each file', 'Otherwise files go straight to Downloads')}
       </section>
       <section class="card" id="sec-performance"><h2>${icon('gauge')}Performance</h2><p class="d">Keep Nexio light on memory and CPU.</p>
+        ${S.info.platform === 'linux' ? optSelect('linuxDisplayBackend', 'Linux display backend', 'Automatic follows your desktop session. Restart Nexio to apply a different backend.',
+          [['auto', 'Automatic'], ['x11', 'X11 / XWayland'], ['wayland', 'Wayland']].filter(([id]) => id === 'auto' || S.info.linuxDisplays?.[id])) +
+          optToggle('softwareRendering', 'Use software rendering', 'Use the CPU if your graphics driver has problems. Restart Nexio to apply.') : ''}
+        <div class="opt"><div class="ol"><b>Graphics acceleration</b><small id="graphics-status" role="status">Checking…</small></div></div>
         ${optToggle('lazyRestore', 'Load restored tabs when opened', 'Load the first tab at startup. Other restored web pages and local files load as you select them.')}
         ${optSelect('sleepMinutes', 'Sleep inactive tabs', 'Unloads background pages to free memory. They reload when selected, and unsaved page changes may be lost. Pages playing media or open in split view stay awake.', [[0, 'Never'], [5, 'After 5 minutes'], [15, 'After 15 minutes'], [30, 'After 30 minutes'], [60, 'After 1 hour']])}
         ${optToggle('pauseWhenUnfocused', 'Pause effects in the background', 'Stops decorative animations while Nexio isn\'t the active window')}
-        ${optToggle('tabPreviews', 'Tab hover previews', 'Show tab details and a thumbnail when available')}
+        ${optToggle('tabPreviews', 'Tab hover previews', 'Show the title and site when hovering over a tab')}
+        ${optSelect('tabPreviewImages', 'Tab preview images', 'Capturing screenshots can interrupt rendering on slower graphics hardware.',
+          [['auto', S.info.windows10 ? 'Automatic (titles only)' : 'Automatic (images on)'], ['on', 'Show images'], ['off', 'Titles only']])}
         <div class="opt"><div class="ol"><b>Sleep background tabs now</b><small>Unload inactive pages without waiting for the timer.</small></div><div class="oc"><button class="btn sm" id="set-sleep-now">${icon('moon')}Sleep tabs</button></div></div>
       </section>
-      <section class="card" id="sec-vpn"><h2>${icon('shield')}Browser proxy</h2><p class="d">Route browser web requests through Tor or a custom proxy. Other apps use their own network settings.</p>
+      <section class="card" id="sec-vpn"><h2>${icon('shield')}Browser proxy</h2><p class="d">Route browser web requests through Tor or a custom proxy. Device management and monitoring software can still observe activity on this device. Use a private window to keep cookies and history separate from your regular session.</p>
         <div id="set-vpn-box" class="vpn" style="width:auto;padding:4px 0 16px">${vpnFormHtml()}</div>
       </section>
       <section class="card" id="sec-css"><h2>${icon('code')}Custom CSS</h2><p class="d">Restyle anything. Variables: <code>--bg --panel --panel2 --border --text --muted --accent --radius --font</code>. Classes: <code>.tab .tb-btn #omnibox #statusbar .tile …</code></p>
@@ -2092,6 +2107,14 @@ function renderSettings(el) {
     updateCheck.disabled = false;
   };
   bindSettings(el);
+  const graphicsStatus = $('#graphics-status', el);
+  const graphicsFeature = status => !status ? 'unknown' : status.startsWith('enabled') ? 'accelerated' : 'software or unavailable';
+  api.graphics().then(info => {
+    if (!graphicsStatus.isConnected) return;
+    const display = info.display ? `Display backend setting: ${info.display}. ` : '';
+    const mode = info.software ? 'Software rendering enabled. ' : '';
+    graphicsStatus.textContent = display + mode + `Compositing: ${graphicsFeature(info.compositing)} · Rasterization: ${graphicsFeature(info.raster)} · Video decoding: ${graphicsFeature(info.video)}`;
+  }).catch(() => { graphicsStatus.textContent = 'Graphics status unavailable'; });
   if (active && active.subsection) { const sec = active.subsection; active.subsection = null; setTimeout(() => scrollToSection(sec), 60); }
   else $('.set-nav button', el).classList.add('on');
 }
@@ -2131,7 +2154,7 @@ function bindSettings(el) {
     selectThemePreset(k);
     $$('[data-theme]', el).forEach(x => x.classList.toggle('on', x === b));
     $$('[data-color]', el).forEach(c => { c.value = s.colors[c.dataset.color].slice(0, 7); c.nextElementSibling.nextElementSibling.textContent = c.value; });
-    document.body.animate([{ opacity: .6, filter: 'blur(2px)' }, { opacity: 1, filter: 'none' }], { duration: dur(400) + 1, easing: 'ease-out' });
+    if (dur(400)) document.body.animate([{ opacity: .8 }, { opacity: 1 }], { duration: dur(220), easing: 'ease-out' });
     settingChanged('theme');
   }));
   $$('[data-color]', el).forEach(c => c.addEventListener('input', () => {

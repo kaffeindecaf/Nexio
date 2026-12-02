@@ -452,14 +452,15 @@ function nxFirstRunTour(onDone) {
   requestAnimationFrame(() => { w.classList.add('show'); show(1); setTimeout(() => $('.nxt-next', w).focus(), dur(260)); });
 }
 
-nxOnboarding = async function () {
+nxOnboarding = function () {
   if ($('#onb')) return;
-  const sources = await api.importDetect().catch(() => []);
+  let sources;
+  let sourceScan;
   const s = S.settings;
   const w = document.createElement('div');
   w.id = 'onb';
   w.className = 'onb2';
-  const PICKS = ['iced-graphite', 'iced-slate', 'iced-ember', 'iced-frost', 'iced-light', 'pixel-sakura', 'xeno', 'vice', 'lagoon', 'plaza', 'pocket', 'p5', 'midnight'];
+  const PICKS = ['iced-graphite', 'iced-slate', 'iced-ember', 'winter-pine-dark', 'winter-pine-light', 'winter', 'iced-frost', 'iced-light', 'pixel-sakura', 'xeno', 'vice', 'lagoon', 'plaza', 'pocket', 'p5', 'midnight'];
   const STEPS = ['Welcome', 'Theme', 'About you', 'Import', 'Features', 'Default browser', 'Done'];
   const mock = () => `<div class="onb-mock"><div class="mk-top"><span class="mk-logo">${logoSvg()}</span><span class="mk-tab on"><i></i>New tab</span><span class="mk-tab"><i></i>Music</span><span class="mk-tab"><i></i>Docs</span></div>
     <div class="mk-bar"><span></span><span></span><span class="mk-url">Search or enter address</span></div>
@@ -490,13 +491,13 @@ nxOnboarding = async function () {
       <label class="onb-row"><span>I build websites <small>(adds the dev kit to the toolbar)</small></span><span class="switch"><input type="checkbox" id="onb-dev" ${s.devToolbar ? 'checked' : ''}><b></b></span></label>
       <div id="onb-dev-question" ${s.devToolbar ? '' : 'hidden'}><label class="onb-row"><span>Developer experience <small>(optional)</small></span><select class="inp" id="onb-dev-experience">${nxDevExperienceOptions()}</select></label></div>`,
     () => `<h2>Import</h2><p class="onb-sub">Copy bookmarks and history from the browser you used before. It all stays on this PC.</p>
-      <div class="onb-list">${sources.length ? sources.map((x, i) => `<label class="imp-src"><input type="radio" name="onbsrc" value="${i}" ${i === 0 ? 'checked' : ''}><span class="imp-mark">${BROWSER_MARK[x.id] || '?'}</span><span class="imp-name"><b>${esc(x.browser)}</b><small>${esc(x.profile)}</small></span><i class="imp-dot"></i></label>`).join('') : '<div class="imp-none">Didn’t find another browser on this PC. You can skip this step.</div>'}</div>
+      <div class="onb-list" aria-live="polite">${sources?.length ? sources.map((x, i) => `<label class="imp-src"><input type="radio" name="onbsrc" value="${i}" ${i === 0 ? 'checked' : ''}><span class="imp-mark">${BROWSER_MARK[x.id] || '?'}</span><span class="imp-name"><b>${esc(x.browser)}</b><small>${esc(x.profile)}</small></span><i class="imp-dot"></i></label>`).join('') : sources ? '<div class="imp-none">Didn’t find another browser on this PC. You can skip this step.</div>' : '<div class="imp-none">Looking for browser profiles…</div>'}</div>
       <div class="onb-status" id="onb-imp"></div>
-      ${sources.length ? `<button class="btn" id="onb-import">Import</button>` : ''}`,
+      ${sources?.length ? `<button class="btn" id="onb-import">Import</button>` : ''}`,
     () => `<h2>Features</h2><p class="onb-sub">Turn off whatever you don’t want. These are all in Settings later too.</p>
       <div class="onb-powers">${FEATURES.map(([k, ic, t, d]) => `<label class="onb-power"><span class="pw-i">${k === 'slop' ? '<img src="assets/slop/deadpan.png" alt="">' : icon(ic)}</span><span class="pw-t"><b>${t}</b><small>${d}</small></span><span class="switch"><input type="checkbox" data-power="${k}" ${featureOn(k) ? 'checked' : ''}><b></b></span></label>`).join('')}</div>`,
     () => `<h2>Default browser</h2><p class="onb-sub">Make links from other apps open in Nexio.</p>
-      <div class="onb-default"><button class="btn primary big" id="onb-default">Set Nexio as default</button><small>${navigator.platform.startsWith('Win') ? 'Windows will open its Default apps page. Pick Nexio there.' : ''}</small></div>`,
+      <div class="onb-default"><button class="btn primary big" id="onb-default">Set Nexio as default</button><small>${navigator.platform.startsWith('Win') ? 'Windows will open its Default apps page. Pick Nexio there.' : navigator.platform.startsWith('Mac') ? 'Choose Nexio under Default web browser in Desktop &amp; Dock.' : ''}</small></div>`,
     () => `<div class="onb-hero done">${s.slop ? '<img class="onb-slop" src="assets/slop/deadpan.png" alt="slop">' : `<div class="onb-logo">${logoSvg()}</div>`}<h1>That’s it${s.userName ? ', ' + esc(s.userName) : ''}.</h1>
       <p class="onb-summary">${esc([(THEMES[s.theme] || {}).name || 'Custom theme', s.verticalTabs ? 'tabs on the side' : 'tabs on top', ({ silky: 'silky', balanced: 'balanced', extreme: 'extreme' }[s.perfMode] || 'balanced') + ' motion', s.adblock !== false ? 'ad blocker on' : 'ad blocker off'].join(', '))}.</p>
       <button class="btn primary big" data-finish>Finish setup</button></div>`
@@ -524,9 +525,11 @@ nxOnboarding = async function () {
     }, dur(450) + 50);
   };
   const show = dir => {
-    body.classList.remove('in-l', 'in-r'); void body.offsetWidth;
+    for (const animation of body.getAnimations()) animation.cancel();
     body.innerHTML = steps[i]();
-    body.classList.add(dir < 0 ? 'in-l' : 'in-r');
+    if (dir && dur(250)) body.animate([{ opacity: 0, transform: `translateX(${12 * dir}px)` }, { opacity: 1, transform: 'none' }], {
+      duration: dur(250), easing: 'ease-out'
+    });
     hydrateIcons(body);
     w.dataset.step = i;
     $$('.onb-steps li', w).forEach((d, k) => { d.classList.toggle('on', k === i); d.classList.toggle('done', k < i); });
@@ -535,14 +538,24 @@ nxOnboarding = async function () {
     $('.onb-foot [data-next]', w).style.display = i === 0 || i === steps.length - 1 ? 'none' : '';
     $('[data-skip]', w).style.display = i === steps.length - 1 ? 'none' : '';
     bind();
+    if (i === 3 && !sourceScan) {
+      sourceScan = api.importDetect().catch(() => []).then(result => {
+        sources = result;
+        if (i === 3 && w.isConnected && !w.classList.contains('out')) show(0);
+      });
+    }
   };
   const bind = () => {
     $$('[data-next]', body).forEach(b => b.onclick = () => { i++; show(1); });
     const fin = $('[data-finish]', body); if (fin) fin.onclick = finish;
     $$('[data-theme-pick]', body).forEach(b => b.onclick = () => {
-      applyTheme(b.dataset.themePick);
       $$('[data-theme-pick]', body).forEach(x => x.classList.toggle('on', x === b));
-      bgScene();
+      nxFadeTheme(() => {
+        s.themeCss = '';
+        selectThemePreset(b.dataset.themePick);
+        settingChanged('theme');
+        if (!w.classList.contains('out')) bgScene();
+      });
     });
     const live = $('#onb-live', body); if (live) live.onchange = () => { s.liveWallpaper = live.checked ? 'auto' : 'off'; saveSettings(); bgScene(); };
     const nm = $('#onb-name', body); if (nm) { nm.oninput = () => { s.userName = nm.value.trim().slice(0, 24); saveSettings(); }; nm.onkeydown = e => { if (e.key === 'Enter') { i++; show(1); } }; setTimeout(() => nm.focus(), 120); }

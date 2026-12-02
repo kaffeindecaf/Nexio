@@ -4,7 +4,7 @@
 
 <h1 align="center">Nexio</h1>
 
-<p align="center">A customizable desktop browser for Windows and Linux, with split view, built-in tracker blocking, and a theme editor.</p>
+<p align="center">A customizable desktop browser for Windows, macOS, and Linux, with split view, built-in tracker blocking, and a theme editor.</p>
 
 <p align="center">
   <a href="https://github.com/kaffeindecaf/Nexio/releases"><strong>Download Nexio</strong></a>
@@ -26,6 +26,7 @@ Choose a package from [GitHub Releases](https://github.com/kaffeindecaf/Nexio/re
 | Platform | Package |
 | --- | --- |
 | Windows 10 or 11, x64 | `Nexio-Setup.exe` |
+| macOS 26 on Intel or Apple Silicon, macOS 27 on Apple Silicon | `Nexio-<version>-mac.dmg` |
 | Linux, x64 | `Nexio-<version>.AppImage` or `Nexio-<version>.tar.gz` |
 
 On Windows, choose **Only for me** for a per-user installation or **For all users** for a shared installation that requires administrator access. For an unattended per-user install, run `Nexio-Setup.exe /S /currentuser`.
@@ -113,7 +114,7 @@ flowchart TD
     Bridge -->|"Failed or unavailable"| Blocked["Browser web requests stay blocked"]
 ```
 
-Windows bundles Tor and Lyrebird. On Linux, install Tor and add Lyrebird to use Snowflake. [Tor setup and bundle notes](tor/README.txt)
+Windows bundles Tor and Lyrebird. On Linux and macOS, install Tor and add Lyrebird to use Snowflake. [Tor setup and bundle notes](tor/README.txt)
 
 ## Build from source
 
@@ -129,6 +130,9 @@ npm start
 | `npm run dist` | Windows installer at `dist/Nexio-Setup.exe` |
 | `npm run dist:portable` | Portable Windows executable at `dist/Nexio.exe` |
 | `npm run dist:linux` | Linux AppImage and tarball. Run on Linux. |
+| `npm run dist:mac` | Universal macOS disk image in `dist/`. Run on a Mac. For a test build, add `-- --config.mac.identity=-` to use an ad hoc signature. |
+
+On macOS, open the disk image and drag Nexio into Applications. The CI package uses an ad hoc signature, so downloaded copies may require approval in [Privacy & Security](https://support.apple.com/en-us/102445). In **Settings → Appearance → Glass**, choose **Adaptive** for macOS vibrancy and glass search fields or **Solid** for an opaque window.
 
 If the Windows installer build reports that it cannot open a file, try a shorter checkout path such as `C:\Nexio`.
 
@@ -142,7 +146,9 @@ If the Windows installer build reports that it cannot open a file, try a shorter
 
 ## Contribute
 
-Start with the [contribution guide](CONTRIBUTING.md) and check the [roadmap](ROADMAP.md) for security, performance, and Linux work. The [release workflow](.github/workflows/release.yml) defines the Windows and Linux builds and their signing checks.
+Start with the [contribution guide](CONTRIBUTING.md) and check the [roadmap](ROADMAP.md) for security, performance, and Linux work. The [release workflow](.github/workflows/release.yml) builds the Windows, Linux, and macOS packages and signs the update manifest and checksums.
+
+The static download site is in `nexio-site/`. All three platforms link to GitHub release assets.
 
 Nexio was made by emilio p (and kaffein). It uses [Electron](https://www.electronjs.org/), [Ghostery’s ad-blocking engine](https://github.com/ghostery/adblocker), [uBlock Origin filter lists](https://github.com/uBlockOrigin/uAssets), and software from the [Tor Project](https://www.torproject.org/).
 

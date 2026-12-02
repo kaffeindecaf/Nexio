@@ -1,0 +1,61 @@
+.th-winter-pine-dark, .pv-winter-pine-dark { --pine-art: var(--pine-dark-art); }
+.th-winter-pine-light, .pv-winter-pine-light { --pine-art: var(--pine-light-art); }
+
+:is(.th-winter-pine-dark, .th-winter-pine-light):not(.incog-mode, .has-bg) .nt:not(:has(.nt-bgimg)),
+:is(.th-winter-pine-dark, .th-winter-pine-light) .mk-page {
+  background: var(--bg) var(--pine-art) center / 100% 100% no-repeat;
+  image-rendering: pixelated;
+}
+.pv:is(.pv-winter-pine-dark, .pv-winter-pine-light) {
+  background: var(--pine-art) center / 100% 100% no-repeat !important;
+  image-rendering: pixelated;
+}
+
+:is(.th-winter-pine-dark, .th-winter-pine-light):not(.incog-mode) .nt-center { z-index: 1; image-rendering: auto; }
+:is(.th-winter-pine-dark, .th-winter-pine-light):not(.incog-mode) .nt-actions { z-index: 2; image-rendering: auto; }
+:is(.th-winter-pine-dark, .th-winter-pine-light):not(.incog-mode, .has-bg) .nt:not(:has(.nt-bgimg)) :is(.nt-blobs, .nt-grid) {
+  display: none;
+}
+:is(.incog-mode, .has-bg) .nt-live-pine-snow,
+.nt:has(.nt-bgimg) .nt-live-pine-snow { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .nt-live-pine-snow { display: none; }
+}
+
+:is(.th-winter-pine-dark, .th-winter-pine-light):not(.incog-mode) :is(.nt-search, .tile, .nt-jb) {
+  background-color: var(--panel);
+  border-color: var(--border);
+  border-radius: 6px;
+}
+:is(.th-winter-pine-dark, .th-winter-pine-light):not(.incog-mode) :is(.tile:hover, .nt-jb:hover, .nt-search:focus-within) {
+  border-color: var(--accent);
+}
+:is(.th-winter-pine-dark, .th-winter-pine-light):not(.incog-mode) .nt-search input::placeholder { color: var(--muted); }
+:is(.th-winter-pine-dark, .th-winter-pine-light):not(.incog-mode) .nt-logo { color: var(--text); }
+:is(.th-winter-pine-dark, .th-winter-pine-light):not(.incog-mode) .nt-add { background: var(--panel); }
+
+:is(.th-winter, .th-winter-pine-dark, .th-winter-pine-light) .slop-sprite { position: relative; }
+:is(.th-winter, .th-winter-pine-dark, .th-winter-pine-light) .slop-sprite::after {
+  content: "";
+  position: absolute;
+  top: var(--hat-top, -1%);
+  left: var(--hat-left, 21%);
+  width: var(--hat-width, 52%);
+  height: var(--hat-height, 45%);
+  background: url("assets/slop/christmas-hat.png") center / contain no-repeat;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+#slop[data-pose="sleep"] {
+  --hat-top: 21%;
+  --hat-left: 26%;
+  --hat-width: 34%;
+  --hat-height: 31%;
+}
+#slop[data-pose="door"] {
+  --hat-top: 28%;
+  --hat-left: 47%;
+  --hat-width: 43%;
+  --hat-height: 37%;
+}
+#slop:is([data-pose="smoke"], [data-pose="smug"], [data-pose="puff"]) { --hat-top: 10%; }

@@ -32,6 +32,7 @@ contextBridge.exposeInMainWorld('emi', {
   exportSettings: json => inv('settings:export', json),
   importSettings: () => inv('settings:import'),
   info: () => inv('app:info'),
+  graphics: () => inv('app:graphics'),
   checkUpdate: () => inv('app:check-update'),
   downloadUpdate: target => inv('app:download-update', target),
   clearGoogleSession: () => inv('google:clear'),

@@ -64,7 +64,7 @@ async function nxOnboarding() {
       <div class="onb-powers">${[['adblock', 'shieldcheck', 'Ad & tracker blocker', 'Faster, cleaner pages'], ['yt', 'play', 'YouTube ad skipper', 'Skips video ads automatically'], ['passwordManager', 'key', 'Password manager', 'Encrypted, with autofill'], ['searchSuggest', 'search', 'Search suggestions', 'Ideas as you type'], ['sidebar', 'sidebar', 'Sidebar', 'Chat, music & notes on the side']]
         .map(([k, ic, t, d]) => `<label class="onb-power"><span class="pw-i">${icon(ic)}</span><span class="pw-t"><b>${t}</b><small>${d}</small></span><span class="switch"><input type="checkbox" data-power="${k}" ${k === 'yt' ? ((s.plugins || {})['yt-adskip'] !== false ? 'checked' : '') : (k === 'sidebar' ? (s.sidebar ? 'checked' : '') : (s[k] ? 'checked' : ''))}><b></b></span></label>`).join('')}</div>`,
     () => `<h2>${icon('globe')}Make Nexio your default</h2><p class="onb-sub">Links you click in other apps will open in Nexio.</p>
-      <div class="onb-default"><div class="onb-logo small">${logoSvg()}</div><button class="btn primary big" id="onb-default">${icon('check')}Set as default browser</button><small>${navigator.platform.startsWith('Win') ? 'Windows opens its Default apps page — pick Nexio there.' : ''}</small></div>`,
+      <div class="onb-default"><div class="onb-logo small">${logoSvg()}</div><button class="btn primary big" id="onb-default">${icon('check')}Set as default browser</button><small>${navigator.platform.startsWith('Win') ? 'Windows opens its Default apps page — pick Nexio there.' : navigator.platform.startsWith('Mac') ? 'Choose Nexio under Default web browser in Desktop &amp; Dock.' : ''}</small></div>`,
     () => `<div class="onb-hero done"><div class="onb-check">${icon('check')}</div><h1>You’re all set!</h1><p>Tip: press <kbd class="k">Ctrl</kbd>+<kbd class="k">Shift</kbd>+<kbd class="k">P</kbd> for the command palette, or <kbd class="k">Ctrl</kbd>+<kbd class="k">/</kbd> to see every shortcut.</p><button class="btn primary big" data-finish>${icon('rocket2')}Start browsing</button></div>`
   ];
   let i = 0;
@@ -263,7 +263,8 @@ renderSettings = function (el) {
   const s = S.settings;
   const bg = $('#sec-background p.d', el);
   if (bg) {
-    bg.insertAdjacentHTML('afterend', `<div class="opt"><div class="ol"><b>Live wallpaper</b><small>An animated scene on the new tab page. “Auto” picks one that matches your theme.</small></div><div class="oc"><select class="inp" id="nx-live">${[['auto', 'Auto (matches theme)'], ['synthwave', 'Synthwave night'], ['constellation', 'Constellation'], ['starfield', 'Warp starfield'], ['aurora', 'Aurora'], ['fireflies', 'Fireflies'], ['off', 'Off']].map(([v, l]) => `<option value="${v}" ${s.liveWallpaper === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>`);
+    const autoLabel = S.info.platform === 'linux' && s.perfMode !== 'silky' ? 'Auto (paused on Linux)' : 'Auto (matches theme)';
+    bg.insertAdjacentHTML('afterend', `<div class="opt"><div class="ol"><b>Live wallpaper</b><small>An animated scene on the new tab page. “Auto” picks one that matches your theme.</small></div><div class="oc"><select class="inp" id="nx-live">${[['auto', autoLabel], ['synthwave', 'Synthwave night'], ['constellation', 'Constellation'], ['starfield', 'Warp starfield'], ['aurora', 'Aurora'], ['fireflies', 'Fireflies'], ['off', 'Off']].map(([v, l]) => `<option value="${v}" ${s.liveWallpaper === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>`);
     $('#nx-live', el).onchange = e => { s.liveWallpaper = e.target.value; saveSettings(); toast('Live wallpaper updated — open a new tab to see it'); };
   }
   const br = $('#sec-browsing', el);

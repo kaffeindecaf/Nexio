@@ -38,7 +38,7 @@ Nexio now blocks new HTTP requests and closes existing connections before enabli
 
 **Done when** documented proxy policies match the observed traffic on Windows and Linux, and the settings UI gives an accurate account of blocked, bypassed, and proxied traffic.
 
-**Tor bridge fallback implemented · 2026-11-30.** Automatic mode tries direct Tor for up to 30 seconds and falls back to Snowflake through Lyrebird for up to 90 seconds. The Browser proxy panel offers a bridge-only mode and displays the route, fallback reason, bootstrap progress, and final result. Windows smoke tests covered direct Tor, automatic fallback during restored startup, bridge-only mode, and failures. Windows includes Lyrebird from the signed Tor Expert Bundle. Linux uses installed Tor and Lyrebird. Keep the Tor and Lyrebird binaries and bridge lines on the same review schedule. Before release, run the Linux smoke tests and the proxy traffic checks in NX-05.
+**Tor bridge fallback · 2026-12-02.** Automatic and bridge-only modes try the last successful route permitted by the selected mode. A new automatic connection gives a stalled direct route 15 seconds and offers up to 30 seconds if bootstrap is progressing. Fallbacks include both Snowflake endpoints, obfs4, meek, and user-provided obfs4 or WebTunnel bridges. An authenticated control connection verifies a route before Chromium uses it. Windows includes Lyrebird from the signed Tor Expert Bundle. Linux uses installed Tor and Lyrebird. Keep the transport binaries and bridge lines on the same review schedule. Measure first search and page-load latency across Snowflake, WebTunnel, and direct Tor separately from connection setup time.
 
 ## High
 
@@ -85,6 +85,10 @@ Test the AppImage and tarball on representative Ubuntu, Fedora, and Debian versi
 ### Set budgets for startup, memory, and PDF rendering
 
 Restored background web pages and local files now wait for selection regardless of startup duration. Find the restore toggle, idle timeout, and awake-tab target in Settings → Performance. Background tab sleeping protects both split-view panes and tabs playing media. Hover previews release their image when dismissed and limit concurrent captures to one per window.
+
+Linux Balanced mode skips automatic animated wallpaper and uses simpler chrome surfaces. Setup shows immediately and scans for other browsers asynchronously when the Import step is opened. Settings → Performance exposes available X11 and Wayland backends, a software rendering fallback, and Chromium’s acceleration status. Compare AppImage startup, setup interaction, and scroll frame times on Linux Mint Cinnamon under each backend. Include CPU/GPU usage and the software fallback.
+
+Windows 10 wallpaper glass remains opt-in under Appearance and has Clear, Light, and Heavy modes with adjustable tint. Windows 11 can use the same cached wallpapers or Adaptive Mica and Acrylic. Nexio prepares the wallpaper textures once on a worker and reuses them while moving or resizing the window. Windows 10 uses title-only tab previews by default and avoids live blur under menus, dialogs, and search fields. Benchmark both cached and native modes on representative hardware.
 
 Run `node tests/tab-performance.js` to compare restore modes with 30 tabs split between local HTML files and pages served over loopback. A Windows development run on 2026-11-30 loaded 1 guest with deferred restore enabled and 30 with it disabled. The sum of Electron process working sets was 744 MiB and 3,408 MiB, respectively, sampled 1.5 seconds after the awake pages finished loading. Use repeated runs on representative machines before setting release budgets.
 

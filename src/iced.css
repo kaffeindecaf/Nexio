@@ -104,7 +104,7 @@ body.mat-acrylic :is(.pop, .modal, .toast, #suggest) {
 body.mat-acrylic .modal-wrap { background: rgba(0, 0, 0, .3); }
 
 /* ------------------------------------------------------------ acrylic: the window itself
-   The main process turned on the Windows backdrop; the page has to let it through. */
+   The page lets the system backdrop show through. */
 html:has(body.mat-window) { background: transparent; }
 body.mat-window {
   background-color: color-mix(in srgb, var(--bg) var(--mat-body-tint), transparent);
@@ -127,28 +127,50 @@ body.mat-window .sbr-btn { background-color: color-mix(in srgb, var(--panel) 60%
 body.mat-window :is(.set-nav button:hover, .set-nav button.on, .bm:hover, button.sb-item:hover) { background-color: color-mix(in srgb, var(--panel) 65%, transparent); }
 body.mat-window .inp { background-color: color-mix(in srgb, var(--bg) 70%, transparent); }
 
-/* A cached wallpaper sample on an opaque window. Chrome uses translucent tints
-   over that one static layer, without a live desktop or backdrop filter. */
-body.win10-glass {
-  --win10-frost: color-mix(in srgb, var(--bg) 72%, transparent);
-  --win10-pane: color-mix(in srgb, var(--panel) 76%, transparent);
+/* macOS supplies the blur once. Tint and edge highlights shape the glass fields. */
+body.mac-glass :is(#omnibox, .nt-search) { border-radius: 999px; }
+@media (prefers-reduced-transparency: no-preference) {
+  body.mac-glass :is(#titlebar, #toolbar) { background-color: transparent; }
+  body.mac-glass :is(#omnibox, .nt-search) {
+    border-color: color-mix(in srgb, var(--text) 25%, transparent);
+    background-color: color-mix(in srgb, var(--panel) 64%, transparent);
+    background-image: linear-gradient(180deg, #ffffff24, transparent 56%);
+    background-size: auto;
+    box-shadow: inset 0 1px 0 #ffffff38, 0 2px 6px #00000020;
+    backdrop-filter: none;
+  }
+  body.mac-glass :is(#omnibox.focus, .nt-search:focus-within) { border-color: var(--accent); }
+  body.mac-glass.mat-acrylic :is(.pop, .modal, .toast, #suggest, #findbar) {
+    background-color: color-mix(in srgb, var(--panel) 95%, transparent);
+    backdrop-filter: none;
+  }
+}
+
+/* One pre-rendered texture serves the whole window, even while resizing. */
+body.wallpaper-glass {
+  --win10-frost: color-mix(in srgb, var(--bg) var(--mat-tint), transparent);
+  --win10-pane: color-mix(in srgb, var(--panel) 70%, transparent);
   background-color: var(--bg);
-  background-image: linear-gradient(148deg, var(--win10-frost), color-mix(in srgb, var(--bg) 88%, transparent)),
-    var(--win10-wallpaper, radial-gradient(ellipse at 18% 0%, #7a9ac5, #647887 40%, #766383 83%));
+  background-image: linear-gradient(var(--win10-frost), var(--win10-frost)),
+    var(--glass-image);
   background-size: cover;
   background-position: center;
 }
-body.win10-glass.mat-header #app::before { opacity: .35; }
-body.win10-glass :is(#titlebar, #toolbar, #bookmarks-bar, #statusbar, #internal),
-body.win10-glass.mat-header .nt { background: transparent; }
-body.win10-glass #content { background-color: color-mix(in srgb, var(--panel) 55%, transparent); }
-body.win10-glass :is(#vtabs, #sb-rail, #sb-panel, .card, #omnibox, .nt-search) { background-color: var(--win10-pane); }
-body.win10-glass :is(#toolbar, #omnibox, .nt-search, .card) { border-color: color-mix(in srgb, var(--border) 78%, var(--text)); }
-body.win10-glass :is(.nt-search, #sticky-notepad) { backdrop-filter: none; }
-body.win10-glass.mat-acrylic :is(.pop, .modal, .toast, #suggest, #findbar) {
-  background-color: color-mix(in srgb, var(--panel) 95%, transparent);
-  backdrop-filter: none;
+body.wallpaper-glass[data-glass-blur="clear"] {
+  --glass-image: var(--glass-image-clear, linear-gradient(132deg, var(--accent) 0%, #527e9e 37%, #526d8e 37.5%, #9a6e95 100%));
 }
+body.wallpaper-glass[data-glass-blur="light"] {
+  --glass-image: var(--glass-image-light, radial-gradient(ellipse at 16% 0%, var(--accent), #527e9e 48%, #9a6e95 94%));
+}
+body.wallpaper-glass[data-glass-blur="heavy"] {
+  --glass-image: var(--glass-image-heavy, radial-gradient(ellipse at 22% 0%, #7795b4, #677f96 44%, #896d89 100%));
+}
+body.wallpaper-glass.mat-header #app::before { opacity: .18; }
+body.wallpaper-glass :is(#titlebar, #toolbar, #bookmarks-bar, #statusbar, #internal),
+body.wallpaper-glass.mat-header .nt { background: transparent; }
+body.wallpaper-glass #content { background-color: color-mix(in srgb, var(--panel) 24%, transparent); }
+body.wallpaper-glass :is(#vtabs, #sb-rail, #sb-panel, .card, #omnibox, .nt-search) { background-color: var(--win10-pane); }
+body.wallpaper-glass :is(#toolbar, #omnibox, .nt-search, .card) { border-color: color-mix(in srgb, var(--border) 78%, var(--text)); }
 #sec-appearance .opt[hidden] { display: none; }
 /* the find bar floats over the page like a menu */
 body.mat-acrylic #findbar {
@@ -164,6 +186,16 @@ body.mat-acrylic #findbar {
   body.mat-acrylic :is(.pop, .modal, .toast, #suggest, #findbar) { backdrop-filter: none; background-color: var(--panel); }
   body.mat-window { --mat-body-tint: 100%; }
 }
+
+body:is(.linux-light-effects, .win10-ui, .wallpaper-glass) :is(.pop, .pal, .modal, .toast, .nxt-card, #suggest, #findbar, #tab-preview, .nt-search, .tile, #sticky-notepad, #tts-bar, #nt-weather, #focus-shield, #gesture-badge),
+body:is(.linux-light-effects, .win10-ui, .wallpaper-glass) #tab-time-machine::backdrop {
+  backdrop-filter: none !important;
+}
+body:is(.linux-light-effects, .win10-ui, .wallpaper-glass).mat-acrylic :is(.pop, .pal, .modal, .toast, #suggest, #findbar, #tab-preview) {
+  background-color: var(--panel);
+  background-image: none;
+}
+body:is(.linux-light-effects, .win10-ui) .nxt-card { background: var(--panel); }
 
 /* ------------------------------------------------------------ less "generated"
    Small changes, each removing one stock effect. */

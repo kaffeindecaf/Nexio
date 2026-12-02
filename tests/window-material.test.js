@@ -2,13 +2,14 @@
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { windowsBuild, materialSupported, lightGlassSupported, resolveMaterial, preferredMaterial, windowOptions, applyMaterial } = require('../lib/window-material');
+const { windowsBuild, materialSupported, lightGlassSupported, wallpaperGlassSupported, resolveMaterial, preferredMaterial, windowOptions, applyMaterial } = require('../lib/window-material');
 
 const win11 = { platform: 'win32', release: '10.0.26100' };
 const win11first = { platform: 'win32', release: '10.0.22621' };
 const win11old = { platform: 'win32', release: '10.0.22000' };
 const win10 = { platform: 'win32', release: '10.0.19045' };
 const linux = { platform: 'linux', release: '6.8.0-45-generic' };
+const mac = { platform: 'darwin' };
 
 test('reads the Windows build number', () => {
   assert.equal(windowsBuild('10.0.26100'), 26100);
@@ -35,6 +36,8 @@ test('falls back to solid when unsupported or unknown', () => {
 
 test('Windows 10 can use the renderer effect without invoking the native backdrop API', () => {
   assert.equal(lightGlassSupported(win10), true);
+  assert.ok([win10, win11old, win11].every(env => wallpaperGlassSupported(env)));
+  assert.equal(wallpaperGlassSupported(linux), false);
   for (const env of [win11, win11old, linux, { platform: 'win32', release: '6.3.9600' }]) {
     assert.equal(lightGlassSupported(env), false);
   }
@@ -53,12 +56,16 @@ test('window options: transparent background only with a material', () => {
 
 test('heavy can switch back to Mica and respects solid fills and Extreme mode', () => {
   const settings = { matWindow: 'mica', blur: 'heavy' };
-  assert.equal(preferredMaterial(settings), 'acrylic');
-  assert.equal(preferredMaterial({ ...settings, blur: 'light' }), 'mica');
-  assert.equal(preferredMaterial({ ...settings, blur: 'off', matWindow: 'acrylic' }), 'mica');
-  assert.equal(preferredMaterial({ ...settings, perfMode: 'extreme' }), 'mica');
-  assert.equal(preferredMaterial({ ...settings, matWindow: 'solid' }), 'solid');
-  assert.equal(preferredMaterial({ ...settings, bgType: 'color', bgScope: 'everywhere' }), 'solid');
+  const choice = appearance => preferredMaterial({ ...settings, ...appearance }, 'win32');
+  assert.equal(choice(), 'acrylic');
+  assert.equal(choice({ blur: 'light' }), 'mica');
+  assert.equal(choice({ blur: 'off' }), 'solid');
+  assert.equal(choice({ blur: 'clear' }), 'solid');
+  assert.equal(choice({ matWindow: 'wallpaper' }), 'solid');
+  assert.equal(choice({ perfMode: 'extreme' }), 'solid');
+  assert.equal(choice({ reducedTransparency: true }), 'solid');
+  assert.equal(choice({ matWindow: 'solid' }), 'solid');
+  assert.equal(choice({ bgType: 'color', bgScope: 'everywhere' }), 'solid');
 });
 
 test('switching a live window sets color and material together', () => {
@@ -73,4 +80,23 @@ test('a closed window or a failing call reports solid', () => {
   assert.equal(applyMaterial({ isDestroyed: () => true }, 'acrylic', '#000', win11), 'solid');
   const broken = { isDestroyed: () => false, setBackgroundColor() { }, setBackgroundMaterial() { throw new Error('DWM'); } };
   assert.equal(applyMaterial(broken, 'acrylic', '#000', win11), 'solid');
+});
+
+test('macOS uses one native vibrancy material and an opaque Extreme mode', () => {
+  const calls = [];
+  const w = {
+    isDestroyed: () => false,
+    setBackgroundColor: color => calls.push(['color', color]),
+    setVibrancy: material => calls.push(['vibrancy', material])
+  };
+  assert.deepEqual(windowOptions('mica', '#111111', mac), {
+    backgroundColor: '#00000000', vibrancy: 'under-window'
+  });
+  assert.equal(applyMaterial(w, 'mica', '#111111', mac), 'vibrancy');
+  const extreme = preferredMaterial({ matWindow: 'mica', perfMode: 'extreme' }, mac.platform);
+  assert.equal(applyMaterial(w, extreme, '#111111', mac), 'solid');
+  assert.deepEqual(calls, [
+    ['color', '#00000000'], ['vibrancy', 'under-window'],
+    ['color', '#111111'], ['vibrancy', null]
+  ]);
 });

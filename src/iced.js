@@ -87,26 +87,26 @@ function nxIcedGrain(grain) {
 /* ------------------------------------------------------------ apply */
 let nxMaterial = { material: 'solid', supported: false };
 let nxMaterialRequest = null;
-let nxLightGlassSample;
+let nxWallpaperSample;
+const nxReducedTransparency = matchMedia('(prefers-reduced-transparency: reduce)');
+nxReducedTransparency.addEventListener('change', nxIcedApply);
 
-async function nxBuildLightGlassSample() {
+async function nxBuildWallpaperGlass() {
   const wallpaper = await api.lightGlassWallpaper();
   if (!wallpaper) return;
-  const image = await createImageBitmap(new Blob([wallpaper.bytes], { type: wallpaper.type }), {
-    resizeWidth: 32, resizeHeight: 20, resizeQuality: 'high'
-  });
+  const worker = new Worker('glass-wallpaper-worker.js');
   try {
-    const canvas = document.createElement('canvas');
-    canvas.width = 32;
-    canvas.height = 20;
-    const ctx = canvas.getContext('2d');
-    // Bake the blur into a tiny image before displaying it. Moving and resizing
-    // the window just composites the same texture without running a blur pass.
-    ctx.filter = 'blur(1.8px)';
-    ctx.drawImage(image, -6, -6, 44, 32);
-    document.documentElement.style.setProperty('--win10-wallpaper', `url("${canvas.toDataURL()}")`);
+    const variants = await new Promise(resolve => {
+      worker.onmessage = ({ data }) => resolve(data);
+      worker.onerror = () => resolve(null);
+      worker.onmessageerror = () => resolve(null);
+      worker.postMessage(new Blob([wallpaper.bytes], { type: wallpaper.type }));
+    });
+    for (const [mode, blob] of Object.entries(variants || {})) {
+      document.documentElement.style.setProperty('--glass-image-' + mode, `url("${URL.createObjectURL(blob)}")`);
+    }
   } finally {
-    image.close();
+    worker.terminate();
   }
 }
 
@@ -127,25 +127,34 @@ function nxIcedApply() {
   root.setProperty('--dot-ink', L.accentDots ? c.accent : c.text);
   const frost = v => Math.min(95, Math.max(20, +v || 0));
   root.setProperty('--mat-tint', frost(s.matTint || 72) + '%');
-  // the window itself: Windows draws mica/acrylic in ITS light/dark mode, not the theme's.
+  // The operating system draws the backdrop using its own light or dark mode.
   // A dark theme over a light backdrop (or the other way round) looks washed out, so cover more of it.
   const { material } = nxMaterial;
-  let body = material === 'mica' ? frost(s.matTintMica ?? 45) : frost(s.matTint || 72);
+  const macGlass = material === 'vibrancy';
+  let body = material === 'mica' || macGlass ? frost(s.matTintMica ?? 45) : frost(s.matTint || 72);
   if (nxMaterial.osDark !== undefined && nxMaterial.osDark === b.classList.contains('light')) body = Math.max(body, 86);
   root.setProperty('--mat-body-tint', body + '%');
   b.classList.toggle('mat-header', !!look);
   b.classList.toggle('mat-dots', dots > 0);
   b.classList.toggle('mat-window', material !== 'solid');
-  const lightGlass = nxMaterial.lightGlass && s.win10Glass === true && s.perfMode !== 'extreme' && !b.classList.contains('has-bg');
-  b.classList.toggle('win10-glass', !!lightGlass);
-  if (lightGlass && !nxLightGlassSample) nxLightGlassSample = nxBuildLightGlassSample().catch(() => {});
-  b.classList.toggle('mat-acrylic', s.blur !== 'off' && s.matPopups !== false && s.perfMode !== 'extreme');
+  b.classList.toggle('mac-glass', macGlass);
+  const wallpaperChoice = nxMaterial.lightGlass ? s.win10Glass === true :
+    s.matWindow === 'wallpaper' || (s.matWindow !== 'solid' && s.blur === 'clear');
+  const wallpaperGlass = nxMaterial.wallpaper && material === 'solid' && wallpaperChoice && s.blur !== 'off' &&
+    s.perfMode !== 'extreme' && !b.classList.contains('has-bg') && !nxReducedTransparency.matches;
+  b.classList.toggle('win10-ui', !!nxMaterial.lightGlass);
+  b.classList.toggle('wallpaper-glass', !!wallpaperGlass);
+  if (wallpaperGlass) {
+    b.dataset.glassBlur = ['clear', 'heavy'].includes(s.blur) ? s.blur : 'light';
+    if (!nxWallpaperSample) nxWallpaperSample = nxBuildWallpaperGlass().catch(() => {});
+  } else delete b.dataset.glassBlur;
+  b.classList.toggle('mat-acrylic', !['off', 'clear'].includes(s.blur) && s.matPopups !== false && s.perfMode !== 'extreme');
   b.classList.toggle('acrylic-heavy', material === 'acrylic' && s.blur === 'heavy' &&
     s.perfMode !== 'extreme' && s.matWindow !== 'solid' && s.bgType !== 'color');
   nxIcedGrain(s.perfMode === 'extreme' ? 0 : +(s.matGrain ?? 25));
   // the window material is applied by the main process; ask once per setting change
   const { matWindow, blur, perfMode, bgType, bgScope } = s;
-  const appearance = { matWindow, blur, perfMode, bgType, bgScope };
+  const appearance = { matWindow, blur, perfMode, bgType, bgScope, reducedTransparency: nxReducedTransparency.matches };
   const key = JSON.stringify(appearance);
   if (nxMaterialRequest?.key !== key) {
     const request = { key };
@@ -196,7 +205,9 @@ const nxApplyThemeIced = applyTheme;
 applyTheme = function (k) { nxApplyThemeIced(k); setTimeout(nxIcedShine, 60); };
 
 /* ------------------------------------------------------------ settings */
-const nxMicaFrost = s => s.matWindow !== 'solid' && (s.blur !== 'heavy' || s.perfMode === 'extreme');
+const nxMacMaterial = navigator.platform.startsWith('Mac');
+const nxMicaFrost = s => !['solid', 'wallpaper'].includes(s.matWindow) &&
+  (nxMacMaterial || !['clear', 'off', 'heavy'].includes(s.blur));
 const nxFrostValue = s => nxMicaFrost(s) ? +(s.matTintMica ?? 45) : +(s.matTint || 72);
 const nxRenderSettingsIced = renderSettings;
 renderSettings = function (el) {
@@ -205,44 +216,61 @@ renderSettings = function (el) {
   if (!ap) return;
   const s = S.settings;
   let nativeBackdrop = nxMaterial.supported;
+  let canUseLightGlass = nxMaterial.lightGlass;
+  let canUseWallpaper = nxMaterial.wallpaper;
   const opt = (title, desc, ctl) => `<div class="opt"><div class="ol"><b>${title}</b><small>${desc}</small></div><div class="oc">${ctl}</div></div>`;
   const sel = (id, cur, list) => `<select class="inp" id="${id}">${list.map(([v, l]) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
   const range = (id, min, max, v, unit) => `<input type="range" id="${id}" min="${min}" max="${max}" value="${v}"><span class="rv" id="${id}-v">${v}${unit}</span>`;
   ap.insertAdjacentHTML('beforeend', `<h3 class="mat-h">Glass</h3>` +
-    opt('Window material', 'Adaptive uses Mica with Light or Off and live acrylic with Heavy. A solid color across Nexio takes priority.',
-      sel('mat-win', s.matWindow === 'solid' ? 'solid' : 'mica', [['solid', 'Solid'], ['mica', 'Adaptive']])) +
-    opt('Light glass (Windows 10)', 'Soft wallpaper colors behind Nexio’s interface. Paused in Extreme mode or when a custom background covers the whole app.',
-      `<label class="switch"><input type="checkbox" id="mat-win10-glass" aria-label="Light glass (Windows 10)" ${s.win10Glass === true ? 'checked' : ''}><b></b></label>`) +
+    opt('Window material', '', sel('mat-win', s.matWindow, [['solid', 'Solid'], ['mica', 'Adaptive'], ['wallpaper', 'Cached wallpaper']])) +
+    opt('Wallpaper glass (Windows 10)', 'Uses your wallpaper for Clear, Light and Heavy. Paused in Extreme mode, with a whole-window background, or when reduced transparency is on.',
+      `<label class="switch"><input type="checkbox" id="mat-win10-glass" aria-label="Wallpaper glass (Windows 10)" ${s.win10Glass === true ? 'checked' : ''}><b></b></label>`) +
     opt('Frost', 'How much of the theme color covers the glass. Mica and acrylic each keep their own.', range('mat-tint', 20, 95, nxFrostValue(s), '%')) +
     opt('Glass menus and dialogs', 'Menus, dialogs, toasts and the address bar dropdown blur what’s behind them.',
       `<label class="switch"><input type="checkbox" id="mat-pop" ${s.matPopups !== false ? 'checked' : ''}><b></b></label>`) +
     opt('Grain', 'A fixed noise texture over glass and panels, like the noise layer in Windows acrylic.', range('mat-grain', 0, 100, +(s.matGrain ?? 25), '%')) +
     opt('Pattern', 'Dots in the title bar and behind the new tab page. Slate and Ember have them by default.',
       sel('mat-pat', s.matPattern || 'theme', [['theme', 'Theme default'], ['dots', 'Dots'], ['off', 'Off']])));
-  const save = () => { saveSettings(); applySettings(); };
+  const save = () => { saveSettings(); nxIcedApply(); };
   const frostSync = () => {
     const v = nativeBackdrop ? nxFrostValue(s) : +(s.matTint || 72), r = $('#mat-tint', el);
     r.value = v; $('#mat-tint-v', el).textContent = v + '%';
     const frost = r.closest('.opt');
-    frost.querySelector('b').textContent = !nativeBackdrop ? 'Menu and dialog frost' : nxMicaFrost(s) ? 'Frost (Mica)' : 'Frost';
-    frost.querySelector('small').textContent = nativeBackdrop ? 'How much of the theme color covers the glass. Mica and acrylic each keep their own.' : 'Adjust the tint of in-app glass.';
+    const wallpaper = canUseLightGlass ? s.win10Glass === true :
+      canUseWallpaper && (s.matWindow === 'wallpaper' || (s.matWindow !== 'solid' && s.blur === 'clear'));
+    frost.querySelector('b').textContent = wallpaper ? 'Wallpaper glass tint' :
+      !nativeBackdrop ? 'Menu and dialog frost' : !nxMacMaterial && nxMicaFrost(s) ? 'Frost (Mica)' : 'Frost';
+    frost.querySelector('small').textContent = wallpaper ? 'Lower the tint to show more of the wallpaper.' :
+      nxMacMaterial || nativeBackdrop ? 'How much of the theme color covers the glass.' : 'Adjust the tint of in-app glass.';
   };
   const materialSync = () => {
     const input = $('#mat-win', el);
     if (!input) return;
     const acrylic = $('[data-key="blur"]', el);
-    $('option[value="heavy"]', acrylic).disabled = !nativeBackdrop;
-    acrylic.value = !nativeBackdrop && s.blur === 'heavy' ? 'light' : s.blur;
-    input.disabled = !nativeBackdrop;
-    input.value = nativeBackdrop && s.matWindow !== 'solid' ? 'mica' : 'solid';
-    input.closest('.opt').querySelector('small').textContent = nativeBackdrop
-      ? 'Adaptive uses Mica with Light or Off and live acrylic with Heavy. A solid color across Nexio takes priority.'
-      : 'Desktop backdrops require Windows 11 22H2 or newer. In-app glass remains available.';
+    const heavyAvailable = !!canUseWallpaper;
+    if (canUseWallpaper && !acrylic.querySelector('[value="clear"]')) {
+      acrylic.add(new Option('Clear', 'clear'), 1);
+    }
+    $('option[value="heavy"]', acrylic).disabled = !heavyAvailable;
+    acrylic.value = !heavyAvailable && ['heavy', 'clear'].includes(s.blur) ? 'light' : s.blur;
+    $('option[value="wallpaper"]', input).hidden = !canUseWallpaper || canUseLightGlass;
+    $('option[value="mica"]', input).disabled = !nativeBackdrop;
+    input.closest('.opt').hidden = canUseLightGlass || (!nativeBackdrop && !canUseWallpaper);
+    input.value = s.matWindow === 'wallpaper' && canUseWallpaper ? 'wallpaper' : nativeBackdrop && s.matWindow !== 'solid' ? 'mica' : 'solid';
+    input.closest('.opt').querySelector('small').textContent = nxMacMaterial
+      ? 'Adaptive uses macOS vibrancy and glass search fields. Extreme mode and whole-window colors use a solid backdrop.'
+      : nativeBackdrop
+      ? 'Adaptive uses Mica for Light and live Acrylic for Heavy. Clear and Cached wallpaper use a static wallpaper layer.'
+      : 'Cached wallpaper offers Clear, Light and Heavy glass.';
+    acrylic.closest('.opt').querySelector('small').textContent = canUseLightGlass
+      ? 'Enable Wallpaper glass below to use Clear, Light or Heavy behind the interface.'
+      : canUseWallpaper ? 'Clear shows sharp wallpaper. Light softens the backdrop. Heavy gives the strongest blur.'
+        : 'Light frosts menus and dialogs where supported.';
     frostSync();
   };
   const lightGlassControl = $('#mat-win10-glass', el);
   lightGlassControl.closest('.opt').hidden = !nxMaterial.lightGlass;
-  lightGlassControl.onchange = () => { s.win10Glass = lightGlassControl.checked; save(); };
+  lightGlassControl.onchange = () => { s.win10Glass = lightGlassControl.checked; frostSync(); save(); };
   materialSync();
   $('[data-key="blur"]', el).addEventListener('change', frostSync);
   $('#mat-win', el).onchange = e => { s.matWindow = e.target.value; frostSync(); save(); };
@@ -258,6 +286,8 @@ renderSettings = function (el) {
   api.windowMaterial().then(st => {
     if (!st || !ap.isConnected) return;
     nativeBackdrop = st.supported;
+    canUseLightGlass = st.lightGlass;
+    canUseWallpaper = st.wallpaper;
     lightGlassControl.closest('.opt').hidden = !st.lightGlass;
     materialSync();
   }).catch(() => { });
