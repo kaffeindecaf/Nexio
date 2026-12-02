@@ -5,17 +5,14 @@ const { createHash } = require('node:crypto');
 const { createReadStream } = require('node:fs');
 const { writeFile } = require('node:fs/promises');
 const path = require('node:path');
+const { isReleaseVersion, releaseTag, releasePackageNames } = require('../lib/release-packages');
 
 async function writeReleaseMetadata(directory, version, tag) {
-  if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version) || tag !== 'v' + version) {
-    throw new Error('The release tag must match the stable version in package.json');
+  if (!isReleaseVersion(version) || tag !== 'v' + version || releaseTag(tag).unsigned) {
+    throw new Error('The release tag must match the version in package.json');
   }
 
-  const packages = [
-    ['windows-nsis-x64', 'Nexio-Setup.exe'],
-    ['linux-appimage-x64', `Nexio-${version}.AppImage`],
-    ['linux-tar-x64', `Nexio-${version}.tar.gz`]
-  ];
+  const packages = Object.entries(releasePackageNames(version)).filter(([target]) => target !== 'windows-portable-x64');
   const assets = {};
   for (const [target, name] of packages) {
     const stream = createReadStream(path.join(directory, name));

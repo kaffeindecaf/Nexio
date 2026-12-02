@@ -15,7 +15,7 @@ const readline = require('node:readline');
 const { pathToFileURL } = require('url');
 const { urlsFromArgv } = require('./lib/open-arguments');
 const { readTorStatus } = require('./lib/tor-control');
-const { trimReferrer } = require('./lib/browsing-privacy');
+const { trimReferrer, isDetailedUAHint } = require('./lib/browsing-privacy');
 const { spawn } = require('child_process');
 const { PLUGINS, settingsCss } = require('./lib/plugins');
 const { createAdblock } = require('./lib/adblock');
@@ -31,9 +31,10 @@ const { torAttempts } = require('./lib/tor-bridges');
 const { privateSessionLifetime } = require('./lib/private-session');
 
 const APP_NAME = 'Nexio';
-Menu.setApplicationMenu(null);
 const IS_WIN = process.platform === 'win32';
 const IS_LINUX = process.platform === 'linux';
+const IS_MAC = process.platform === 'darwin';
+if (!IS_MAC) Menu.setApplicationMenu(null);
 app.setName(APP_NAME);
 // dev/test runs use a throwaway profile so they never touch the real one
 const DEV_PROFILE = !app.isPackaged && process.env.EMI_PROFILE;
@@ -44,7 +45,7 @@ if (CUSTOM_PROFILE) {
   app.setPath('userData', dir);
   app.setPath('downloads', path.join(dir, 'downloads'));
 }
-app.setAppUserModelId('com.emi.broswer'); // same id as before, so the installer upgrades the old install in place
+if (IS_WIN) app.setAppUserModelId('com.emi.broswer'); // keep the Windows installer identity
 app.enableSandbox();                       // every renderer runs sandboxed
 const DEBUG = !app.isPackaged && !!process.env.EMI_DEBUG;
 const log = (...a) => { if (DEBUG) console.log(...a); };
@@ -133,8 +134,12 @@ if (gotLock) {
 const wantedMaterial = () => preferredMaterial(settings());
 const liveMaterials = new WeakMap();
 const PERF = settings().perfMode || 'balanced';
-app.commandLine.appendSwitch('enable-gpu-rasterization');
-app.commandLine.appendSwitch('enable-zero-copy');
+const SOFTWARE_RENDERING = IS_LINUX && settings().softwareRendering === true;
+if (SOFTWARE_RENDERING) app.disableHardwareAcceleration();
+if (!IS_LINUX) {
+  app.commandLine.appendSwitch('enable-gpu-rasterization');
+  app.commandLine.appendSwitch('enable-zero-copy');
+}
 // WebRTC UDP sockets do not use Chromium's HTTP/SOCKS proxy.
 app.commandLine.appendSwitch('force-webrtc-ip-handling-policy', 'disable_non_proxied_udp');
 if (PERF === 'extreme') {
@@ -184,6 +189,7 @@ let proxyQueue = Promise.resolve({ ok: true });
 let proxyWork;
 const ENGINES = {
   google: 'https://www.google.com/search?q=%s', duckduckgo: 'https://duckduckgo.com/?q=%s', bing: 'https://www.bing.com/search?q=%s',
+  duckduckgoLite: 'https://lite.duckduckgo.com/lite/?q=%s',
   brave: 'https://search.brave.com/search?q=%s', startpage: 'https://www.startpage.com/do/search?q=%s', ecosia: 'https://www.ecosia.org/search?q=%s',
   youtube: 'https://www.youtube.com/results?search_query=%s'
 };
@@ -326,9 +332,11 @@ function hardenShell(w) {
   const state = () => sendTo(w, 'win-state', { maximized: w.isMaximized(), fullscreen: w.isFullScreen() });
   ['maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen'].forEach(ev => w.on(ev, state));
   // Frameless windows can lose their acrylic/mica after maximize or restore (electron#46753); set it again.
-  ['maximize', 'unmaximize', 'restore'].forEach(ev => w.on(ev, () => {
-    if (!w.isDestroyed()) applyMaterial(w, liveMaterials.get(w) || wantedMaterial(), shellBg());
-  }));
+  if (IS_WIN) {
+    ['maximize', 'unmaximize', 'restore'].forEach(ev => w.on(ev, () => {
+      if (!w.isDestroyed()) applyMaterial(w, liveMaterials.get(w) || wantedMaterial(), shellBg());
+    }));
+  }
   w.webContents.on('did-finish-load', state); // so the maximize/restore icon is right from the start
   const ownerId = w.webContents.id;
   const releasePrivateTabs = () => {
@@ -664,6 +672,7 @@ function setupSession(ses, { privateSession = false, google = false } = {}) {
 
   ses.webRequest.onBeforeRequest({ urls: ['*://*/*'] }, (d, cb) => {
     if (proxyBlocked || (google && clearingGoogle) || (incognito && privateLifetime.blocked)) return cb({ cancel: true });
+    if (d.resourceType === 'ping' && (torPrivacy || settings().blockTrackingPings !== false)) return cb({ cancel: true });
     if (google && (d.resourceType === 'mainFrame' || d.resourceType === 'subFrame') &&
         d.url.startsWith('http:') && !allowedGoogleNavigation(d.url)) {
       const target = new URL(d.url);
@@ -709,6 +718,7 @@ function setupSession(ses, { privateSession = false, google = false } = {}) {
   ses.webRequest.onBeforeSendHeaders((d, cb) => {
     const h = d.requestHeaders;
     for (const name of Object.keys(h)) {
+      if (torPrivacy && isDetailedUAHint(name)) { delete h[name]; continue; }
       if (name.toLowerCase() !== 'referer') continue;
       const referrer = trimReferrer(h[name], d.url, torPrivacy);
       if (referrer) h[name] = referrer;
@@ -803,6 +813,7 @@ function rememberDownloadPath(file) {
   }
 }
 const RISKY = /\.(exe|msi|msp|bat|cmd|com|scr|ps1|vbs|vbe|js|jse|wsf|wsh|jar|hta|lnk|url|reg|dll|cpl|appimage|desktop|sh|run|deb|rpm)$/i;
+const MAC_INSTALLER = /\.(app|pkg|mpkg|dmg|command)$/i;
 function uniquePath(p) {
   if (!fs.existsSync(p)) return p;
   const ext = path.extname(p), base = p.slice(0, p.length - ext.length);
@@ -868,7 +879,8 @@ function bundledTor() {
     path.join(__dirname, 'tor', exe), path.join(__dirname, 'tor', 'tor', exe)
   ];
   if (IS_LINUX) c.push('/usr/bin/tor', '/usr/local/bin/tor', '/usr/sbin/tor'); // use the system Tor package on Linux
-  return c.find(p => { try { return fs.existsSync(p); } catch { return false; } });
+  if (IS_MAC) c.push('/opt/homebrew/bin/tor', '/usr/local/bin/tor');
+  return c.find(p => { try { return fs.statSync(p, { throwIfNoEntry: false })?.isFile(); } catch { return false; } });
 }
 function lyrebird() {
   const exe = IS_WIN ? 'lyrebird.exe' : 'lyrebird';
@@ -877,15 +889,16 @@ function lyrebird() {
     path.join(__dirname, 'tor', 'pluggable_transports', exe)
   ];
   if (IS_LINUX) candidates.push('/usr/bin/lyrebird', '/usr/local/bin/lyrebird');
+  if (IS_MAC) candidates.push('/opt/homebrew/bin/lyrebird', '/usr/local/bin/lyrebird');
   return candidates.find(file => fs.existsSync(file));
 }
 
 async function startTor(mode, bridges, signal) {
   if (torShuttingDown || signal.aborted) return cancelledProxy();
   let attempts;
-  try { attempts = torAttempts(mode, bridges); }
+  try { attempts = torAttempts(mode, bridges, store.torLastRoute); }
   catch (error) { return { error: error.message + ' Web requests are blocked.' }; }
-  const config = JSON.stringify(attempts);
+  const config = JSON.stringify([mode, bridges]);
   if (torProc && torPorts && !torProc.killed && torProc.exitCode === null
     && torProc.signalCode === null && config === torConfig) {
     return { ports: torPorts, child: torProc, route: torRoute };
@@ -895,7 +908,7 @@ async function startTor(mode, bridges, signal) {
   torConfig = config;
   const exe = bundledTor();
   if (!exe) {
-    return { error: IS_LINUX ? 'Install Tor with your package manager and try again. Web requests are blocked.' :
+    return { error: IS_LINUX || IS_MAC ? 'Install Tor with your package manager and try again. Web requests are blocked.' :
       'The Nexio Tor client is missing. Reinstall Nexio or configure a custom proxy. Web requests are blocked.' };
   }
 
@@ -920,7 +933,7 @@ async function startTor(mode, bridges, signal) {
 async function launchTor(exe, transport, attempt, fallbackReason, signal) {
   const route = attempt.label;
   const dataDir = path.join(app.getPath('userData'), 'tor-data',
-    ...(transport ? [attempt.custom ? 'custom-' + attempt.id : attempt.id] : []));
+    ...(transport ? [attempt.key] : []));
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const controlDir = fs.mkdtempSync(path.join(dataDir, 'control-'));
   const config = path.join(controlDir, 'torrc');
@@ -956,12 +969,12 @@ async function launchTor(exe, transport, attempt, fallbackReason, signal) {
   torStopped = new Promise(resolve => child.once('close', resolve));
   return new Promise(resolve => {
     const output = readline.createInterface({ input: child.stdout });
-    const ports = new Set();
-    let bootstrapped = false, checking = false, settled = false, failure = 'stopped before connecting';
+    let checking = false, settled = false, timedOut = false, failure = 'stopped before connecting';
     const finish = result => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearInterval(poll);
       signal.removeEventListener('abort', cancel);
       output.close();
       child.stdout.resume();
@@ -984,35 +997,48 @@ async function launchTor(exe, transport, attempt, fallbackReason, signal) {
       }
       finish({ failure });
     });
-    const timer = setTimeout(() => {
+    const started = Date.now();
+    const expire = () => {
+      timedOut = true;
       failure = 'timed out';
       output.close();
       child.kill('SIGKILL');
-    }, attempt.timeout);
+    };
+    let timer = setTimeout(expire, attempt.timeout);
+    let directGrace = attempt.key === 'direct' && attempt.timeout < 30000;
+    const verify = async () => {
+      if (checking || settled || timedOut || signal.aborted || torProc !== child ||
+          child.exitCode !== null || child.signalCode !== null) return;
+      checking = true;
+      try {
+        const status = await readTorStatus(portFile, cookieFile);
+        if (settled || timedOut || signal.aborted || torProc !== child ||
+            child.exitCode !== null || child.signalCode !== null) return;
+        if (status.progress !== 100 || status.socksPorts.length !== listenerCount) return;
+        torPorts = status.socksPorts;
+        torRoute = route;
+        reportTor({ route, progress: 100, text: 'Connected', fallbackReason });
+        finish({ ports: torPorts, child, route, key: attempt.key });
+      } catch {
+        // The control socket and cookie can appear before they are ready.
+      } finally {
+        checking = false;
+      }
+    };
+    const poll = setInterval(verify, 2500);
     output.on('line', line => {
       if (torProc !== child || child.exitCode !== null || child.signalCode !== null) return;
-      // Trust only the listener and bootstrap reported by the child we launched.
-      const listener = /Opened Socks listener connection \(ready\) on 127\.0\.0\.1:(\d+)$/.exec(line);
-      if (listener) ports.add(Number(listener[1]));
+      // stdout supplies progress text. Only the authenticated controller can mark it ready.
       const bootstrap = /Bootstrapped (\d+)%.*?: (.*)$/.exec(line);
-      if (bootstrap) {
-        const progress = Number(bootstrap[1]);
-        reportTor({ route, progress, text: bootstrap[2], fallbackReason });
-        bootstrapped = progress === 100;
+      if (!bootstrap) return;
+      const progress = Number(bootstrap[1]);
+      if (directGrace && progress >= 40) {
+        directGrace = false;
+        clearTimeout(timer);
+        timer = setTimeout(expire, Math.max(1, started + 30000 - Date.now()));
       }
-      if (ports.size !== listenerCount || !bootstrapped || checking) return;
-      checking = true;
-      void readTorStatus(portFile, cookieFile).then(status => {
-        if (torProc !== child || child.exitCode !== null || child.signalCode !== null) return;
-        if (status.progress !== 100 || status.socksPorts.length !== ports.size ||
-            !status.socksPorts.every(port => ports.has(port))) throw new Error('Unexpected Tor status');
-        torPorts = [...ports];
-        torRoute = route;
-        finish({ ports: torPorts, child, route });
-      }).catch(() => {
-        failure = 'could not be verified';
-        if (torProc === child) child.kill();
-      });
+      reportTor({ route, progress: Math.min(progress, 99), text: progress < 100 ? bootstrap[2] : 'Verifying Tor…', fallbackReason });
+      if (progress === 100) void verify();
     });
   });
 }
@@ -1099,6 +1125,10 @@ async function applyProxy(cfg, signal) {
       }
       if (torProc !== r.child || r.child.exitCode !== null || r.child.signalCode !== null) {
         return { error: 'Tor stopped. Web requests are blocked.' };
+      }
+      if (r.key && store.torLastRoute !== r.key) {
+        store.torLastRoute = r.key;
+        saveStore();
       }
       return { ok: true, torRoute: r.route, torFallbackReason: torStatus?.fallbackReason };
     }
@@ -1427,6 +1457,7 @@ handle('app:make-default', () => {
       child.once('exit', code => resolve(code === 0));
     });
   }
+  if (IS_MAC) return shell.openExternal('x-apple.systempreferences:com.apple.Desktop-Settings.extension');
   return true;
 });
 let pendingOpen = urlsFromArgv(process.argv.slice(app.isPackaged ? 1 : 2));
@@ -1452,7 +1483,7 @@ const SUGGEST = {
   startpage: q => `https://duckduckgo.com/ac/?type=list&q=${q}`
 };
 handle('net:suggest', async (_e, q, incognito) => {
-  if (torPrivacy || proxyBlocked) return [];
+  if (torPrivacy || proxyBlocked || settings().searchEngine === 'duckduckgoLite') return [];
   if (incognito && (!privateLifetime.inUse || privateLifetime.blocked)) return [];
   if (typeof q !== 'string' || !q.trim() || q.length > 200) return [];
   const mk = SUGGEST[settings().searchEngine] || SUGGEST.google;
@@ -1670,7 +1701,8 @@ handle('dl', async (e, action, id, started, retryTab) => {
       const before = fs.lstatSync(file);
       if (!before.isFile()) return false;
       if (action === 'show') return shell.showItemInFolder(file);
-      if (RISKY.test(path.basename(file).replace(/[. ]+$/, '')) || (IS_LINUX && (before.mode & 0o111))) {
+      const name = path.basename(file).replace(/[. ]+$/, '');
+      if (RISKY.test(name) || (IS_MAC && MAC_INSTALLER.test(name)) || (!IS_WIN && (before.mode & 0o111))) {
         const owner = BrowserWindow.fromWebContents(e.sender);
         if (!owner || owner.isDestroyed()) return false;
         const choice = await dialog.showMessageBox(owner, {
@@ -2065,9 +2097,8 @@ handle('ext:install-folder', async (e) => {
 handle('ext:remove', (_e, id) => extensions.remove(id));
 
 handle('app:info', () => ({ version: app.getVersion(), electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node, platform: process.platform, perf: PERF }));
-const linuxUpdateTargets = [['linux-appimage-x64', 'AppImage'], ['linux-tar-x64', 'Tar archive']];
-const updateTargets = process.arch !== 'x64' ? [] : IS_WIN ? [['windows-nsis-x64', 'Windows installer']] :
-  IS_LINUX ? (process.env.APPIMAGE ? linuxUpdateTargets : linuxUpdateTargets.slice().reverse()) : [];
+const { updatePackages } = require('./lib/release-packages');
+const updateTargets = updatePackages(process.platform, process.arch);
 let availableUpdate;
 let updateCheckInFlight;
 let downloadingUpdate = false;
@@ -2078,13 +2109,14 @@ async function checkLatestUpdate() {
     const keyFile = path.join(__dirname, 'lib', 'update-public-key.json');
     const trust = app.isPackaged && fs.existsSync(keyFile) ? require(keyFile) : null;
     const { checkForUpdate } = require('./lib/update-check');
-    const update = await checkForUpdate(net, session.fromPartition(PART_MAIN), app.getVersion(), trust);
+    const update = await checkForUpdate(net, session.fromPartition(PART_MAIN), app.getVersion(), trust, updateTargets.map(([target]) => target));
     availableUpdate = update.assets ? update : null;
     if (update.upToDate) return update;
-    const packages = update.assets ? updateTargets.map(([target, label]) => ({ target, label })) : [];
-    return { version: update.version, packages, releaseUrl: update.releaseUrl };
-  } catch {
+    const packages = updateTargets.filter(([target]) => update.assets?.[target]).map(([target, label]) => ({ target, label }));
+    return { version: update.version, packages, releaseUrl: update.releaseUrl, prerelease: update.prerelease, verification: update.verification };
+  } catch (error) {
     availableUpdate = null;
+    if (error.code === 'GITHUB_RATE_LIMIT') return { error: 'GitHub rate-limited update checks. Try again later.' };
     return { error: 'Could not verify the latest release.' };
   }
 }
@@ -2108,7 +2140,7 @@ async function notifyStartupUpdate() {
 handle('app:check-update', requestUpdateCheck);
 handle('app:download-update', async (e, target) => {
   const update = availableUpdate;
-  if (!update || !updateTargets.some(([id]) => id === target)) return { error: 'Check for updates again first.' };
+  if (!updateTargets.some(([id]) => id === target) || !update?.assets[target]) return { error: 'Check for updates again first.' };
   if (downloadingUpdate) return { error: 'An update download is already in progress.' };
   if (proxyBlocked) return { error: 'Web requests are blocked until the proxy is ready.' };
   downloadingUpdate = true;
@@ -2116,7 +2148,7 @@ handle('app:download-update', async (e, target) => {
     const owner = BrowserWindow.fromWebContents(e.sender);
     const name = update.assets[target].name;
     const result = await dialog.showSaveDialog(owner, {
-      title: 'Save verified Nexio update',
+      title: 'Save Nexio update',
       defaultPath: path.join(app.getPath('downloads'), name),
       filters: [{ name: 'Nexio update package', extensions: [path.extname(name).slice(1)] }]
     });
@@ -2134,7 +2166,7 @@ handle('app:download-update', async (e, target) => {
 });
 
 /* ------------------------------------------------------------------ */
-/*  Import from other browsers (Windows + Linux)                       */
+/*  Import from other browsers                                        */
 /* ------------------------------------------------------------------ */
 const HOME = () => app.getPath('home');
 const L = () => process.env.LOCALAPPDATA || '';
@@ -2148,6 +2180,14 @@ const CHROMIUM_BROWSERS = IS_WIN ? [
   ['chromium', 'Chromium', () => path.join(L(), 'Chromium', 'User Data')],
   ['opera', 'Opera', () => path.join(R(), 'Opera Software', 'Opera Stable'), true],
   ['operagx', 'Opera GX', () => path.join(R(), 'Opera Software', 'Opera GX Stable'), true]
+] : IS_MAC ? [
+  ['chrome', 'Google Chrome', () => path.join(app.getPath('appData'), 'Google', 'Chrome')],
+  ['edge', 'Microsoft Edge', () => path.join(app.getPath('appData'), 'Microsoft Edge')],
+  ['brave', 'Brave Browser', () => path.join(app.getPath('appData'), 'BraveSoftware', 'Brave-Browser')],
+  ['chromium', 'Chromium', () => path.join(app.getPath('appData'), 'Chromium')],
+  ['vivaldi', 'Vivaldi', () => path.join(app.getPath('appData'), 'Vivaldi')],
+  ['opera', 'Opera', () => path.join(app.getPath('appData'), 'com.operasoftware.Opera'), true],
+  ['operagx', 'Opera GX', () => path.join(app.getPath('appData'), 'com.operasoftware.OperaGX'), true]
 ] : [
   ['chrome', 'Google Chrome', () => path.join(CFG(), 'google-chrome')],
   ['chromium', 'Chromium', () => path.join(CFG(), 'chromium')],
@@ -2168,6 +2208,7 @@ function chromiumProfiles(root, single) {
 }
 function firefoxProfiles() {
   const roots = IS_WIN ? [path.join(R(), 'Mozilla', 'Firefox', 'Profiles')]
+    : IS_MAC ? [path.join(app.getPath('appData'), 'Firefox', 'Profiles')]
     : [path.join(HOME(), '.mozilla', 'firefox'), path.join(HOME(), 'snap', 'firefox', 'common', '.mozilla', 'firefox'), path.join(HOME(), '.var', 'app', 'org.mozilla.firefox', '.mozilla', 'firefox')];
   const out = [];
   for (const root of roots) {
@@ -2251,8 +2292,7 @@ handle('import:html', async () => {
 if (!gotLock) {
   app.quit();
 } else {
-  app.on('second-instance', (_e, argv, cwd) => {
-    const urls = urlsFromArgv(argv.slice(app.isPackaged ? 1 : 2), cwd);
+  const openFromSystem = urls => {
     if (!alive() || win.webContents.isLoadingMainFrame()) {
       pendingOpen.push(...urls);
       if (!alive() && profileWritable) createWindow();
@@ -2261,9 +2301,25 @@ if (!gotLock) {
     if (win.isMinimized()) win.restore();
     win.show(); win.focus();
     for (const url of urls) openTab(url);
-  });
+  };
+  app.on('second-instance', (_e, argv, cwd) => openFromSystem(urlsFromArgv(argv.slice(app.isPackaged ? 1 : 2), cwd)));
+  if (IS_MAC) {
+    for (const [event, scheme] of [['open-url', /^https?:\/\//i], ['open-file', /^\//]]) {
+      app.on(event, (e, value) => {
+        e.preventDefault();
+        if (scheme.test(value)) openFromSystem(urlsFromArgv([value]));
+      });
+    }
+  }
 
   app.whenReady().then(async () => {
+    if (IS_MAC) {
+      Menu.setApplicationMenu(Menu.buildFromTemplate([
+        { role: 'appMenu' },
+        { role: 'editMenu' },
+        { role: 'windowMenu' }
+      ]));
+    }
     try {
       const recovered = !profileLoaded && profileBackups.recover();
       if (!profileLoaded && !recovered && fs.existsSync(DATA_FILE())) throw new Error('The active profile could not be read');

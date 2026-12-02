@@ -104,6 +104,7 @@ function hydrateIcons(root = document) {
 const ENGINES = {
   google: { name: 'Google', url: 'https://www.google.com/search?q=%s' },
   duckduckgo: { name: 'DuckDuckGo', url: 'https://duckduckgo.com/?q=%s' },
+  duckduckgoLite: { name: 'DuckDuckGo Lite', url: 'https://lite.duckduckgo.com/lite/?q=%s' },
   bing: { name: 'Bing', url: 'https://www.bing.com/search?q=%s' },
   brave: { name: 'Brave Search', url: 'https://search.brave.com/search?q=%s' },
   startpage: { name: 'Startpage', url: 'https://www.startpage.com/do/search?q=%s' },
@@ -134,7 +135,7 @@ const DEFAULT_SETTINGS = {
   animSpeed: 1, splash: true, glow: false, blur: 'light', ntBlobs: false, ntGrid: false, ripple: false,
   toolbarLabels: false, showBookmarksBar: true, showStatusBar: true, tabWidth: 190, compact: false,
   searchEngine: 'google', homepage: 'emi://newtab', startup: 'newtab',
-  adblock: true, dnt: true, slop: false, slopSound: false, slopFacts: true, askDownload: false, closeWindowOnLastTab: false,
+  adblock: true, blockTrackingPings: true, dnt: true, slop: false, slopSound: false, slopFacts: true, askDownload: false, closeWindowOnLastTab: false,
   sleepMinutes: 15, lazyRestore: true, pauseWhenUnfocused: true, tabPreviews: true, closeAnimation: true, incognitoTheme: true,
   greeting: '', showClock: false, clock24: true, ntBg: '',
   speedDial: [
@@ -221,6 +222,7 @@ const UI_SCALES = [80, 85, 90, 95, 100, 105, 110, 115, 120, 125, 130, 135, 140, 
 
 function applySettings() {
   const s = S.settings, r = document.documentElement.style, b = document.body;
+  b.classList.toggle('linux-light-effects', S.info.platform === 'linux' && s.perfMode !== 'silky');
   for (const [k, v] of Object.entries(s.colors)) if (/^#/.test(v)) r.setProperty('--' + k, v);
   for (const st of Object.values(THEME_STYLES)) b.classList.toggle('th-' + st, THEME_STYLES[s.theme] === st);
   r.setProperty('--accent-rgb', hexToRgb(s.colors.accent).join(', '));
@@ -267,8 +269,10 @@ function toast(msg, kind = '', ms = 2600, key) {
 }
 
 function updateMessage(update) {
-  return update.packages.length ? `Nexio ${update.version} is available.` :
-    `Nexio ${update.version} is available on GitHub.`;
+  const release = update.prerelease ? `Nexio ${update.version} prerelease` : `Nexio ${update.version}`;
+  if (!update.packages.length) return `${release} is available on GitHub.`;
+  return update.verification === 'github' ? `${release} is available. The download is checked against GitHub’s SHA-256 checksum.` :
+    `${release} is available.`;
 }
 
 async function saveNexioUpdate(target, status, update) {
@@ -1250,10 +1254,11 @@ function vpnFormHtml() {
   const progress = S.vpnBusy ? S.torProgress : null;
   const disabled = S.vpnBusy ? 'disabled' : '';
   const torModes = [
-    ['auto', 'Automatic (direct, then bridges)'],
+    ['auto', 'Automatic (last working route first)'],
     ['bridges', 'Bridges only (automatic fallback)'],
     ['direct', 'Direct Tor only'],
-    ['bridge', 'Snowflake only'],
+    ['bridge', 'Snowflake only (two bridges)'],
+    ['webtunnel', 'WebTunnel only'],
     ['obfs4', 'obfs4 only'],
     ['meek_lite', 'meek HTTPS only'],
     ['custom', 'Custom bridges only']
@@ -1277,11 +1282,11 @@ function vpnFormHtml() {
           ${torModes.map(([id, label]) => `<option value="${id}" ${torMode === id ? 'selected' : ''}>${label}</option>`).join('')}
         </select>
       </label></div>
-      ${['auto', 'bridges', 'custom'].includes(torMode) ? `<div class="full">
+      ${['auto', 'bridges', 'custom', 'webtunnel'].includes(torMode) ? `<div class="full">
         <label>Custom Tor bridges
           <textarea class="inp" data-v="torBridges" rows="3" maxlength="12000" autocomplete="off" spellcheck="false" ${disabled}>${esc(v.torBridges)}</textarea>
         </label>
-        <div class="vpn-note">Paste one obfs4 or WebTunnel bridge per line. Nexio tries these before the built-in Snowflake, obfs4 and meek routes.</div>
+        <div class="vpn-note">Paste one obfs4 or WebTunnel bridge per line. Automatic modes retry the last working route first, then try the remaining routes.</div>
       </div>` : ''}
       </div>
       ${!S.torAvailable ? '<div class="vpn-note">Install Tor on Linux or reinstall Nexio on Windows.</div>'
@@ -2021,21 +2026,23 @@ function renderSettings(el) {
         <div class="sd-list" id="sd-list">${s.speedDial.map((x, i) => `<div class="sd-item" style="animation-delay:${dur(i * 20)}ms"><input class="inp" data-sd="${i}" data-f="t" value="${esc(x.t)}" style="width:160px"><input class="inp" data-sd="${i}" data-f="u" value="${esc(x.u)}"><button class="icon-btn" data-sdu="${i}" title="Move up">${icon('up')}</button><button class="icon-btn" data-sdd="${i}" title="Remove">${icon('trash')}</button></div>`).join('')}</div>
       </section>
       <section class="card" id="sec-browsing"><h2>${icon('compass')}Browsing</h2>
-        ${optSelect('searchEngine', 'Search engine', 'Used by the address bar and new tab', Object.entries(ENGINES).map(([k, v]) => [k, v.name]))}
+        ${optSelect('searchEngine', 'Search engine', 'Used by the address bar and new tab. DuckDuckGo Lite loads a simpler results page on slow connections.', Object.entries(ENGINES).map(([k, v]) => [k, v.name]))}
         ${optText('homepage', 'Home page', 'emi://newtab or any address', 'emi://newtab')}
         ${optSelect('startup', 'On startup', '', [['newtab', 'Open the new tab page'], ['home', 'Open the home page'], ['restore', 'Continue where you left off']])}
         ${optToggle('adblock', 'Block ads & trackers', 'Built-in blocker for common ad and tracking networks')}
+        ${optToggle('blockTrackingPings', 'Block tracking pings', 'Blocks link-audit pings and site beacons. Always on while using Tor.')}
         ${optToggle('dnt', 'Send “Do Not Track”', 'Asks sites not to track you (DNT + Global Privacy Control)')}
         ${optToggle('askDownload', 'Ask where to save each file', 'Otherwise files go straight to Downloads')}
       </section>
       <section class="card" id="sec-performance"><h2>${icon('gauge')}Performance</h2><p class="d">Keep Nexio light on memory and CPU.</p>
+        ${S.info.platform === 'linux' ? optToggle('softwareRendering', 'Use software rendering', 'Try this if scrolling stutters or the window flickers. Restart Nexio to apply.') : ''}
         ${optToggle('lazyRestore', 'Load restored tabs when opened', 'Load the first tab at startup. Other restored web pages and local files load as you select them.')}
         ${optSelect('sleepMinutes', 'Sleep inactive tabs', 'Unloads background pages to free memory. They reload when selected, and unsaved page changes may be lost. Pages playing media or open in split view stay awake.', [[0, 'Never'], [5, 'After 5 minutes'], [15, 'After 15 minutes'], [30, 'After 30 minutes'], [60, 'After 1 hour']])}
         ${optToggle('pauseWhenUnfocused', 'Pause effects in the background', 'Stops decorative animations while Nexio isn\'t the active window')}
         ${optToggle('tabPreviews', 'Tab hover previews', 'Show tab details and a thumbnail when available')}
         <div class="opt"><div class="ol"><b>Sleep background tabs now</b><small>Unload inactive pages without waiting for the timer.</small></div><div class="oc"><button class="btn sm" id="set-sleep-now">${icon('moon')}Sleep tabs</button></div></div>
       </section>
-      <section class="card" id="sec-vpn"><h2>${icon('shield')}Browser proxy</h2><p class="d">Route browser web requests through Tor or a custom proxy. Other apps use their own network settings.</p>
+      <section class="card" id="sec-vpn"><h2>${icon('shield')}Browser proxy</h2><p class="d">Route browser web requests through Tor or a custom proxy. Device management and monitoring software can still observe activity on this device. Use a private window to keep cookies and history separate from your regular session.</p>
         <div id="set-vpn-box" class="vpn" style="width:auto;padding:4px 0 16px">${vpnFormHtml()}</div>
       </section>
       <section class="card" id="sec-css"><h2>${icon('code')}Custom CSS</h2><p class="d">Restyle anything. Variables: <code>--bg --panel --panel2 --border --text --muted --accent --radius --font</code>. Classes: <code>.tab .tb-btn #omnibox #statusbar .tile …</code></p>

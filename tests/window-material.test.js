@@ -9,6 +9,7 @@ const win11first = { platform: 'win32', release: '10.0.22621' };
 const win11old = { platform: 'win32', release: '10.0.22000' };
 const win10 = { platform: 'win32', release: '10.0.19045' };
 const linux = { platform: 'linux', release: '6.8.0-45-generic' };
+const mac = { platform: 'darwin' };
 
 test('reads the Windows build number', () => {
   assert.equal(windowsBuild('10.0.26100'), 26100);
@@ -73,4 +74,23 @@ test('a closed window or a failing call reports solid', () => {
   assert.equal(applyMaterial({ isDestroyed: () => true }, 'acrylic', '#000', win11), 'solid');
   const broken = { isDestroyed: () => false, setBackgroundColor() { }, setBackgroundMaterial() { throw new Error('DWM'); } };
   assert.equal(applyMaterial(broken, 'acrylic', '#000', win11), 'solid');
+});
+
+test('macOS uses one native vibrancy material and an opaque Extreme mode', () => {
+  const calls = [];
+  const w = {
+    isDestroyed: () => false,
+    setBackgroundColor: color => calls.push(['color', color]),
+    setVibrancy: material => calls.push(['vibrancy', material])
+  };
+  assert.deepEqual(windowOptions('mica', '#111111', mac), {
+    backgroundColor: '#00000000', vibrancy: 'under-window'
+  });
+  assert.equal(applyMaterial(w, 'mica', '#111111', mac), 'vibrancy');
+  const extreme = preferredMaterial({ matWindow: 'mica', perfMode: 'extreme' }, mac.platform);
+  assert.equal(applyMaterial(w, extreme, '#111111', mac), 'solid');
+  assert.deepEqual(calls, [
+    ['color', '#00000000'], ['vibrancy', 'under-window'],
+    ['color', '#111111'], ['vibrancy', null]
+  ]);
 });
