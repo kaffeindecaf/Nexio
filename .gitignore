@@ -2,6 +2,9 @@ node_modules/
 dist/
 /build/icon-mac.png
 lib/update-public-key.json
+lib/error-reporting-endpoint.json
+/error-receiver/.wrangler/
+/nexio-site/
 out/
 *.log
 npm-debug.log*
@@ -14,4 +17,3 @@ tests/out/
 
 # Local security audit findings
 /securityreport.md
-/nexio-site/downloads/*.dmg
