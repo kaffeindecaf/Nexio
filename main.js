@@ -11,6 +11,7 @@ const { fetchBounded } = require('./lib/bounded-fetch');
 const { parseUntrustedJson, DEFAULT_LIMITS: SAFE_JSON_LIMITS } = require('./lib/safe-json');
 const path = require('path');
 const fs = require('fs');
+const os = require('node:os');
 const readline = require('node:readline');
 const { pathToFileURL } = require('url');
 const { urlsFromArgv } = require('./lib/open-arguments');
@@ -29,6 +30,9 @@ const { mediaPermissionNames, isOneTimePermission, savedPermissionDecision, migr
 const { proxyEndpoint, setFixedProxy } = require('./lib/proxy-settings');
 const { torAttempts } = require('./lib/tor-bridges');
 const { privateSessionLifetime } = require('./lib/private-session');
+const { createErrorReporting } = require('./lib/error-reporting');
+const { errorReportEndpoint, isCrashReason } = require('./lib/error-report-schema');
+const { watchWindowsCrash } = require('./lib/windows-crash');
 
 const APP_NAME = 'Nexio';
 const IS_WIN = process.platform === 'win32';
@@ -128,6 +132,48 @@ if (gotLock) {
   loadStore();
 }
 
+const reportDirectory = path.join(app.getPath('userData'), 'anonymous-diagnostics');
+const reportPreference = path.join(reportDirectory, 'enabled.json');
+let reportingEnabled = true;
+let reportEndpoint;
+try { reportingEnabled = readJson(reportPreference) === true; } catch (error) { reportingEnabled = error.code === 'ENOENT'; }
+if (gotLock && app.isPackaged && !CUSTOM_PROFILE) {
+  try { reportEndpoint = errorReportEndpoint(require('./lib/error-reporting-endpoint.json').url); } catch { }
+}
+const errorReporting = createErrorReporting({
+  directory: reportDirectory,
+  endpoint: reportEndpoint,
+  enabled: () => reportingEnabled,
+  maySend: () => app.isReady() && profileWritable && !proxyEnabled && !proxyBlocked && !settings().vpn?.enabled,
+  metadata: () => ({
+    platform: process.platform,
+    arch: process.arch,
+    version: app.getVersion().split('-')[0],
+    osVersion: IS_WIN ? (Number(os.release().split('.')[2]) >= 22000 ? '11' : '10')
+      : (IS_MAC ? process.getSystemVersion() : os.release()).match(/^\d{1,3}(?:\.\d{1,3})?/)?.[0] || '0',
+    backend: IS_LINUX ? diagnosticDisplayBackend() : 'default'
+  })
+});
+let clearWindowsCrashWatch;
+let browserShellLoaded = false;
+function startWindowsCrashWatch() {
+  if (reportEndpoint && IS_WIN && reportingEnabled && !clearWindowsCrashWatch) {
+    clearWindowsCrashWatch = watchWindowsCrash(reportDirectory, app.getPath('exe'), () => errorReporting.record('main-crash', 'native-crash'));
+  }
+}
+function stopWindowsCrashWatch() {
+  clearWindowsCrashWatch?.();
+  clearWindowsCrashWatch = undefined;
+}
+if (gotLock) {
+  errorReporting.load();
+  startWindowsCrashWatch();
+  if (reportEndpoint) process.on('uncaughtExceptionMonitor', () => {
+    stopWindowsCrashWatch();
+    errorReporting.record('main-crash', 'uncaught-exception', { scheduleUpload: false });
+  });
+}
+
 /* ------------------------------------------------------------------ */
 /*  Engine switches (must be set before the app is ready)              */
 /* ------------------------------------------------------------------ */
@@ -135,6 +181,11 @@ const wantedMaterial = () => preferredMaterial(settings());
 const liveMaterials = new WeakMap();
 const PERF = settings().perfMode || 'balanced';
 const SOFTWARE_RENDERING = IS_LINUX && settings().softwareRendering === true;
+function diagnosticDisplayBackend() {
+  if (settings().softwareRendering === true || app.commandLine.hasSwitch('disable-gpu')) return 'software';
+  const selected = app.commandLine.getSwitchValue('ozone-platform');
+  return ['x11', 'wayland'].includes(selected) ? selected : 'auto';
+}
 if (SOFTWARE_RENDERING) app.disableHardwareAcceleration();
 const linuxDisplays = { x11: !!process.env.DISPLAY, wayland: !!process.env.WAYLAND_DISPLAY };
 if (IS_LINUX && !app.commandLine.hasSwitch('ozone-platform')) {
@@ -304,7 +355,14 @@ function createWindow() {
   });
   if (store.maximized) win.maximize();
   showShell(win);
-  win.loadFile(path.join(__dirname, 'src', 'index.html'));
+  const shellWindow = win;
+  shellWindow.webContents.once('did-finish-load', () => { browserShellLoaded = true; });
+  shellWindow.loadFile(path.join(__dirname, 'src', 'index.html')).catch(error => {
+    if (shellWindow.isDestroyed() || error.code === 'ERR_ABORTED') return;
+    if (!browserShellLoaded) errorReporting.record('startup-failure', 'shell-unavailable');
+    else errorReporting.record('shell-crash', 'launch-failed');
+    log('Could not load browser shell');
+  });
   if (DEBUG) win.webContents.on('console-message', e => console.log('[renderer]', e.level, e.message, e.lineNumber));
   if (SHOT_DIR) require('./tests/run-shots')(win, SHOT_DIR, {
     extraWindow: () => [...extraWins].find(w => !w.isDestroyed()),
@@ -1069,6 +1127,7 @@ function configureProxy(cfg) {
   proxyEnabled = !!cfg?.enabled;
   torPrivacy = proxyEnabled && cfg.mode === 'tor';
   proxyBlocked = true;
+  errorReporting.refreshPreference();
   if (torPrivacy) {
     clearPasswordPrompts();
     for (const [id, request] of pendingPerms) {
@@ -1088,6 +1147,7 @@ function configureProxy(cfg) {
     proxyWork = null;
     proxyBlocked = !!result.error || (!!result.torRoute && (!torProc || torProc.exitCode !== null || torProc.signalCode !== null));
     if (!proxyBlocked) initProtection();
+    errorReporting.refreshPreference();
   });
   return next;
 }
@@ -1278,6 +1338,23 @@ app.on('web-contents-created', (_e, wc) => {
   });
 });
 
+const intentionalRendererStops = new WeakSet();
+app.on('render-process-gone', (_event, wc, details) => {
+  if (intentionalRendererStops.delete(wc) || !reportEndpoint || wc.isDestroyed()) return;
+  const reason = details.reason;
+  if (alive() && wc === win.webContents && !browserShellLoaded && isCrashReason(reason)) {
+    errorReporting.record('startup-failure', 'shell-unavailable');
+  } else if (isShell(wc) && !privateShells.has(wc)) {
+    errorReporting.record('shell-crash', reason);
+  } else if (wc.getType() === 'webview' && wc.session === session.fromPartition(PART_MAIN)) {
+    errorReporting.record('renderer-crash', reason);
+  }
+});
+app.on('child-process-gone', (_event, { type, reason }) => {
+  if (type === 'GPU') errorReporting.record('graphics-failure', reason);
+  if (type === 'Utility') errorReporting.record('utility-failure', reason);
+});
+
 /* ------------------------------------------------------------------ */
 /*  IPC — only the Nexio window itself may talk to the main process    */
 /* ------------------------------------------------------------------ */
@@ -1448,7 +1525,7 @@ handle('page:qr', async (_e, text) => {
   return require('qrcode').toDataURL(text, { margin: 1, width: 280, errorCorrectionLevel: 'M', color: { dark: '#0b0b0c', light: '#ffffff' } });
 });
 handle('app:default', () => ({ isDefault: app.isDefaultProtocolClient('https'), platform: process.platform }));
-handle('app:make-default', () => {
+handle('app:make-default', async () => {
   if (IS_WIN) {
     if (!app.isPackaged || process.env.PORTABLE_EXECUTABLE_FILE) {
       app.setAsDefaultProtocolClient('http');
@@ -1457,13 +1534,21 @@ handle('app:make-default', () => {
     return shell.openExternal('ms-settings:defaultapps');
   }
   if (IS_LINUX) {
-    return new Promise(resolve => {
+    const success = await new Promise(resolve => {
       const child = spawn('xdg-settings', ['set', 'default-web-browser', 'nexio.desktop'], { stdio: 'ignore' });
       child.once('error', () => resolve(false));
       child.once('exit', code => resolve(code === 0));
     });
+    if (!success) errorReporting.record('desktop-integration-failure', 'default-browser-registration');
+    return success;
   }
-  if (IS_MAC) return shell.openExternal('x-apple.systempreferences:com.apple.Desktop-Settings.extension');
+  if (IS_MAC) {
+    try { return await shell.openExternal('x-apple.systempreferences:com.apple.Desktop-Settings.extension'); }
+    catch (error) {
+      errorReporting.record('desktop-integration-failure', 'default-browser-registration');
+      throw error;
+    }
+  }
   return true;
 });
 let pendingOpen = urlsFromArgv(process.argv.slice(app.isPackaged ? 1 : 2));
@@ -2030,16 +2115,20 @@ handle('app:metrics', (e, wcIds) => {
   };
 });
 handle('tab:kill', (e, id) => {
+  let affected = [];
   try {
     const wc = ownedGuest(e.sender, id);
     const pid = wc?.getOSProcessId();
-    if (pid > 0 && !webContents.getAllWebContents().some(other => other !== wc &&
-        !other.isDestroyed() && other.getOSProcessId() === pid && !ownedGuest(e.sender, other.id))) {
-      wc.forcefullyCrashRenderer();
-      return true;
-    }
-  } catch { }
-  return false;
+    if (!(pid > 0)) return false;
+    affected = webContents.getAllWebContents().filter(other => !other.isDestroyed() && other.getOSProcessId() === pid);
+    if (affected.some(other => other !== wc && !ownedGuest(e.sender, other.id))) return false;
+    affected.forEach(other => intentionalRendererStops.add(other));
+    wc.forcefullyCrashRenderer();
+    return true;
+  } catch {
+    affected.forEach(other => intentionalRendererStops.delete(other));
+    return false;
+  }
 });
 
 // plugins + extensions
@@ -2105,8 +2194,23 @@ handle('ext:remove', (_e, id) => extensions.remove(id));
 handle('app:info', () => ({
   version: app.getVersion(), electron: process.versions.electron, chrome: process.versions.chrome,
   node: process.versions.node, platform: process.platform, perf: PERF, windows10: lightGlassSupported(),
-  linuxDisplays: IS_LINUX ? linuxDisplays : undefined
+  linuxDisplays: IS_LINUX ? linuxDisplays : undefined,
+  errorReportingAvailable: !!reportEndpoint,
+  errorReportingEnabled: reportingEnabled
 }));
+handle('error-reporting:preference', (_e, enabled) => {
+  if (typeof enabled !== 'boolean') return { ok: false };
+  try {
+    fs.mkdirSync(reportDirectory, { recursive: true });
+    writeAtomic(reportPreference, JSON.stringify(enabled));
+  } catch { return { ok: false }; }
+  reportingEnabled = enabled;
+  if (enabled) startWindowsCrashWatch();
+  else stopWindowsCrashWatch();
+  errorReporting.refreshPreference();
+  send('error-reporting:changed', enabled);
+  return { ok: true, enabled };
+});
 handle('app:graphics', () => {
   const features = gpuInfoReady ? app.getGPUFeatureStatus() : {};
   return {
@@ -2357,10 +2461,12 @@ if (!gotLock) {
       if ((recovered || legacyGoogle) && !saveStore(true)) throw new Error('Could not save the recovered profile');
     } catch {
       profileWritable = false;
+      errorReporting.record('startup-failure', 'profile-unavailable', { scheduleUpload: false });
       await dialog.showMessageBox({
         type: 'error', message: 'Nexio could not open the browsing profile.',
         detail: 'Your files were kept. A readable profile or backup is needed. If your operating-system keyring is locked, unlock it and reopen Nexio.'
       });
+      stopWindowsCrashWatch();
       app.exit(1);
       return;
     }
@@ -2383,11 +2489,15 @@ if (!gotLock) {
       file: path.join(app.getPath('userData'), 'vault.bin'), safeStorage, log,
       onProtected: () => slopReact(BrowserWindow.getFocusedWindow() || win, 'vault')
     });
+    if (reportEndpoint && !IS_WIN && settings().passwordManager !== false && !vault.available()) {
+      errorReporting.record('keyring-failure', 'secure-storage-unavailable');
+    }
     setupSession(session.fromPartition(PART_MAIN));
     setupSession(session.fromPartition(PART_INCOG), { privateSession: true });
     setupSession(session.fromPartition(PART_GOOGLE), { privateSession: true, google: true });
     session.defaultSession.webRequest.onBeforeRequest({ urls: ['*://*/*'] }, (_details, cb) => cb({ cancel: proxyBlocked }));
     createWindow();
+    errorReporting.refreshPreference();
     if (!DEV_PROFILE) {
       win.webContents.once('did-finish-load', () => {
         setTimeout(() => { void notifyStartupUpdate(); }, 2500).unref();
@@ -2402,8 +2512,14 @@ if (!gotLock) {
       getStore: () => store, save: () => saveStore(), log
     });
     extensions.loadAll().catch(() => { });
+  }).catch(error => {
+    errorReporting.record('startup-failure', 'initialization-failed', { scheduleUpload: false });
+    stopWindowsCrashWatch();
+    console.error(error);
+    app.exit(1);
   });
 
   app.on('window-all-closed', () => shutdown());
   app.on('before-quit', () => { torShuttingDown = true; stopTor(); extensions?.close(); saveStore(true); });
+  app.on('will-quit', stopWindowsCrashWatch);
 }

@@ -35,13 +35,17 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: node --test tests/update-check.test.js tests/release-metadata.test.js
+      - run: node --test tests/update-check.test.js tests/release-metadata.test.js tests/error-reporting.test.js
       - name: Embed the public update key
         if: github.ref_type == 'tag'
         env:
           RELEASE_GPG_PUBLIC_KEY: ${{ vars.RELEASE_GPG_PUBLIC_KEY }}
           RELEASE_GPG_FINGERPRINT: ${{ vars.RELEASE_GPG_FINGERPRINT }}
         run: node build/embed-update-key.js
+      - name: Embed the error reporting receiver address
+        env:
+          NEXIO_ERROR_REPORT_URL: ${{ vars.NEXIO_ERROR_REPORT_URL }}
+        run: node build/embed-error-reporting-endpoint.js
       - run: npm run dist:mac -- --config.mac.identity=-
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:

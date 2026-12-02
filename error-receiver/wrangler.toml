@@ -1,0 +1,12 @@
+name = "nexio-error-receiver"
+main = "worker.mjs"
+compatibility_date = "2026-12-02"
+workers_dev = true
+preview_urls = false
+
+[observability]
+enabled = false
+
+[[analytics_engine_datasets]]
+binding = "ERRORS"
+dataset = "nexio_errors"

@@ -139,6 +139,50 @@ const SLOP_DEV_TIPS = {
     'Use git bisect run with a deterministic check to find the first bad commit.'
   ]
 };
+const SLOP_PYTHON_LESSONS = [
+  'Try print("Hello, world!"). print() shows what you give it. The quotes mark the text and aren’t printed.',
+  'Try name = "Slop", then print(name) on the next line. A variable gives a value a name you can use again.',
+  'Try print(2 + 3) and print("2" + "3"). Numbers add to 5. Strings join to make "23".',
+  'A line starting with # is a comment. Python skips it, so use it to explain why a line is there.',
+  'Try print(f"Hi, {name}!"). The f before the quotes lets Python insert the value inside the braces.',
+  'Try name = input("Your name? "). input() waits for you to type and returns text, even when you type digits.',
+  'Try int("7") + 1. int() converts text to a whole number. int("cat") raises ValueError because there’s no number to convert.',
+  'One equals sign assigns a value. Two compare values. Try print(3 == 3), which prints True.',
+  'Write if score >= 10: and indent print("You win!") under it. Python uses indentation to tell which lines belong to the if.',
+  'Put else: at the same indentation as if. Its indented block runs when the condition is false.',
+  'Try foods = ["tuna", "rice"]. foods[0] is "tuna". The first position is zero, and foods[-1] is the last item.',
+  'Try foods.append("apple"), then print(len(foods)). append() changes the list. len() counts its items.',
+  'Try for food in foods: with print(food) indented underneath. The loop gives food the next item each time.',
+  'Try for n in range(3): with print(n) underneath. You’ll see 0, 1, 2. range() stops before its end.',
+  'Use for i, food in enumerate(foods, start=1): when you want each item and a number to show next to it.',
+  'A while loop repeats while its condition is true. If you count up with n < 3, remember to change n inside the loop.',
+  'Try cat = {"name": "Slop"}. cat["name"] finds the value for that key. cat.get("age", 0) uses 0 when the key is missing.',
+  'Try sorted([3, 1, 2]). sorted() gives you a new list. If you call .sort() on a list, it changes that list and returns None.',
+  'Use def double(n): with return n * 2 indented below. double(4) gives you 8, which you can print or save in a variable.',
+  'print() shows a value to the reader. return hands a value back to the caller. A function without a return value gives you None.',
+  'Try scores = [2, 4, 6]. sum(scores) adds them, min(scores) finds the smallest, and max(scores) finds the largest.',
+  'Try [n * 2 for n in range(3)]. This builds [0, 2, 4]. It’s a shorter form of a loop that appends each result to a list.',
+  'If you write other = foods, both names point to the same list. Use foods.copy() for a separate list of the same items.',
+  'Read a traceback from the bottom. Start with the error type, then find the last line number that points to your own code.',
+  'Try a small project. Ask for three scores, store the numbers in a list, and print their total and highest score.'
+];
+
+function slopPythonStep() {
+  const step = S.settings.slopPythonStep;
+  return Number.isInteger(step) && step > 0 ? Math.min(step, SLOP_PYTHON_LESSONS.length) : 0;
+}
+
+function slopSayPythonLesson() {
+  const step = slopPythonStep();
+  if (!slop.el || !S.settings.slopPython || active?.incognito || active?.google || step >= SLOP_PYTHON_LESSONS.length) return false;
+  slopWake(true);
+  const duration = Math.max(SLOP_BUBBLE_MS, 12000);
+  nxSlopSay(`Python ${step + 1}/${SLOP_PYTHON_LESSONS.length} · ${SLOP_PYTHON_LESSONS[step]}`, duration);
+  slopPose('smug', duration);
+  S.settings.slopPythonStep = step + 1;
+  saveSettings();
+  return true;
+}
 const SLOP_WAKE_LINES = [
   'mrrp?', 'oh you’re back', '…five more minutes', 'i wasn’t asleep',
   'did i miss anything?', 'i had a dream about a very large mouse', 'oh. it’s my shift again.'
@@ -371,7 +415,7 @@ function slopScheduleChatter() {
     if (!slop.el) return;
     const quiet = document.hidden || slop.asleep || active?.incognito || active?.google || $('#onb') ||
       $('.dev-egg[open]') || !$('.slop-bubble', slop.el).hidden || Date.now() < slop.busyUntil;
-    if (!quiet) {
+    if (!quiet && !(document.hasFocus() && slopSayPythonLesson())) {
       if (slopHungry() && Math.random() < .45) slopBeg();
       else {
         const [pose, line] = slopChatterLine();
@@ -506,8 +550,10 @@ function slopMenu(e) {
     { icon: 'pin', label: 'Come here', run: () => nxSlopCommand('come') },
     slop.asleep ? { icon: 'sun', label: 'Wake up', run: () => nxSlopCommand('wake') } : { icon: 'moon', label: 'Take a nap', run: () => nxSlopCommand('nap') },
     { icon: 'pin', label: 'Sit still', run: () => nxSlopCommand('sit') },
+    ...(S.settings.slopPython && !active?.incognito && !active?.google && slopPythonStep() < SLOP_PYTHON_LESSONS.length
+      ? [{ icon: 'code', label: 'Next Python lesson', run: slopSayPythonLesson }] : []),
     '-',
-    { icon: 'settings', label: 'slop settings', run: () => openPage('settings', 'appearance') }
+    { icon: 'settings', label: 'slop settings', run: () => openPage('settings', 'slop') }
   ], { at: { x: e.clientX, y: e.clientY } });
 }
 

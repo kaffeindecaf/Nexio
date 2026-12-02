@@ -53,20 +53,19 @@ THEME_STYLES['winter-pine-light'] = 'winter-pine-light';
 /* ------------------------------------------------------------ the scene each theme gets on "Auto" */
 const NX_SCENE_OF = {
   vice: 'synthwave', lagoon: 'lagoon', plaza: 'plaza', wave: 'deepwave', xeno: 'constellation', midnight: 'city',
+  p5: 'embers', pocket: 'fireflies',
   haze: 'nebula', ember: 'embers', rain: 'coderain', deepsea: 'deepsea', dusk: 'dunes', winter: 'snowfall',
   'winter-pine-dark': 'pine-snow', 'winter-pine-light': 'pine-snow', sakura: 'petals', 'pixel-sakura': 'pixel-sakura',
   graphite: 'wireframe', daylight: 'orbs', paper: 'planes'
 };
 nxLiveKind = function () {
   const s = S.settings;
-  if (s.perfMode === 'extreme' || +s.animSpeed === 0) return null;
+  if (s.perfMode === 'extreme' || !dur(1)) return null;
   const k = s.liveWallpaper || 'auto';
   if (k === 'off') return null;
-  if (k === 'auto' && S.info.platform === 'linux' && s.perfMode !== 'silky') return null;
   const st = THEME_STYLES[s.theme];
-  if (k === 'auto' && (st === 'p5' || st === 'pocket')) return null;
-  const scene = k === 'auto' ? NX_SCENE_OF[st] || 'constellation' : k;
-  return reducedMotion.matches && ['pixel-sakura', 'snowfall', 'pine-snow'].includes(scene) ? null : scene;
+  if (k === 'auto' && S.info.platform === 'linux' && s.perfMode !== 'silky') return 'constellation';
+  return k === 'auto' ? NX_SCENE_OF[st] || 'constellation' : k;
 };
 
 /* ------------------------------------------------------------ the scenes */

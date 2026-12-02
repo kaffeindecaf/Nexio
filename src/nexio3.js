@@ -14,7 +14,7 @@ Object.assign(I, {
   rocket2: '<path d="M12 15l-3-3c1.5-5 5-9 11-9 0 6-4 9.5-9 11zM9 12H5l2-4h4M12 15v4l4-2v-4"/>',
   crown: '<path d="M3 8l4 4 5-7 5 7 4-4-2 11H5z"/>'
 });
-Object.assign(DEFAULT_SETTINGS, { liveWallpaper: 'off', lastVersion: '', notes: '' });
+Object.assign(DEFAULT_SETTINGS, { liveWallpaper: 'auto', lastVersion: '', notes: '' });
 
 /* ------------------------------------------------------------ live wallpapers on the new tab */
 function nxLiveKind() {

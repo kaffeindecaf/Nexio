@@ -48,14 +48,6 @@ Object.assign(DEFAULT_SETTINGS, {
   matPattern: 'theme'    // theme | dots | off
 });
 
-// Iced themes are calm: no animated scene on "Auto", the dot pattern does that job.
-const nxLiveKindIced = nxLiveKind;
-nxLiveKind = function () {
-  const s = S.settings;
-  if (s && ICED_LOOK[s.theme] && (s.liveWallpaper || 'auto') === 'auto') return null;
-  return nxLiveKindIced();
-};
-
 /* ------------------------------------------------------------ grain */
 // The same 64x64 table as grainAt(): a hashed value in -7..8 per pixel, times grain/100
 // (integer division, like the C++), added to every channel.

@@ -601,15 +601,10 @@ renderSettings = function (el) {
   if (!br) return;
   br.insertAdjacentHTML('afterend', `<section class="card" id="sec-developer"><h2>${icon('terminal')}Developer</h2><p class="d">Tools for people who build websites. The dev kit (Ctrl+Shift+D) works whether or not the button is in the toolbar.</p>
     ${optToggle('devToolbar', 'Dev kit button', 'Show the dev kit in the toolbar, next to plugins')}
-    <label class="opt"><span class="ol"><b>Developer experience</b><small>Adjusts the level of slop’s developer tips.</small></span><span class="oc"><select class="inp" id="dev-experience">${nxDevExperienceOptions()}</select></span></label>
     ${optToggle('jsonViewer', 'JSON viewer', 'Show API responses as a tree you can fold, search with Ctrl+F and copy paths from')}
     ${optToggle('devConsoleHello', 'Say hi in the console', 'When you open DevTools on a page, slop leaves a note in its console')}
   </section>`);
   $$('#sec-developer [data-key]', el).forEach(inp => inp.addEventListener('change', () => { S.settings[inp.dataset.key] = inp.checked; settingChanged(inp.dataset.key); }));
-  $('#dev-experience', el).addEventListener('change', e => {
-    S.settings.devExperience = nxDevExperience(e.target.value);
-    saveSettings();
-  });
 };
 
 const nxSheet10 = nxShortcutSheet;

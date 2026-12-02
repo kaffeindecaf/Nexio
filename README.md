@@ -83,6 +83,7 @@ Open **Settings → Browser proxy** to configure Tor or a custom proxy. The Tor 
 - **Browsing defaults.** Ad and tracker blocking is enabled by default. Nexio uses the Ghostery matching engine with public filter lists, upgrades page and frame navigations with HTTPS-only mode, and trims outgoing cross-origin referrers.
 - **Site controls.** Use the address bar’s site info to review permissions and clear site data. Cross-site cookie access requests are blocked by default.
 - **Passwords.** Regular tabs can use an encrypted password vault with autofill, a password generator, and an optional PIN.
+- **Error reporting.** Builds with a reporting service send anonymous error codes by default. Windows sends catastrophic failures. macOS and Linux include selected renderer and system integration errors. Change this during setup or in **Settings → Privacy & data**. [What reports contain](docs/error-reporting.md)
 
 ### Where site data lives
 
@@ -148,7 +149,7 @@ If the Windows installer build reports that it cannot open a file, try a shorter
 
 Start with the [contribution guide](CONTRIBUTING.md) and check the [roadmap](ROADMAP.md) for security, performance, and Linux work. The [release workflow](.github/workflows/release.yml) builds the Windows, Linux, and macOS packages and signs the update manifest and checksums.
 
-The static download site is in `nexio-site/`. All three platforms link to GitHub release assets.
+The static download site is maintained separately from this repository and links to GitHub release assets for all three platforms.
 
 Nexio was made by emilio p (and kaffein). It uses [Electron](https://www.electronjs.org/), [Ghostery’s ad-blocking engine](https://github.com/ghostery/adblocker), [uBlock Origin filter lists](https://github.com/uBlockOrigin/uAssets), and software from the [Tor Project](https://www.torproject.org/).
 

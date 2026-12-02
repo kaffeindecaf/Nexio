@@ -34,6 +34,10 @@ jobs:
           RELEASE_GPG_PUBLIC_KEY: ${{ vars.RELEASE_GPG_PUBLIC_KEY }}
           RELEASE_GPG_FINGERPRINT: ${{ vars.RELEASE_GPG_FINGERPRINT }}
         run: node build/embed-update-key.js
+      - name: Embed the error reporting receiver address
+        env:
+          NEXIO_ERROR_REPORT_URL: ${{ vars.NEXIO_ERROR_REPORT_URL }}
+        run: node build/embed-error-reporting-endpoint.js
       # v2.10.0 has publisher-signed metadata and a Windows installer without Authenticode.
       - name: Build the Windows installer without Authenticode
         if: github.ref_type != 'tag' || github.ref_name == 'v2.10.0'
@@ -84,6 +88,10 @@ jobs:
           RELEASE_GPG_PUBLIC_KEY: ${{ vars.RELEASE_GPG_PUBLIC_KEY }}
           RELEASE_GPG_FINGERPRINT: ${{ vars.RELEASE_GPG_FINGERPRINT }}
         run: node build/embed-update-key.js
+      - name: Embed the error reporting receiver address
+        env:
+          NEXIO_ERROR_REPORT_URL: ${{ vars.NEXIO_ERROR_REPORT_URL }}
+        run: node build/embed-error-reporting-endpoint.js
       - run: npm run dist:linux
       - name: Install desktop test tools
         if: inputs.package_only != true

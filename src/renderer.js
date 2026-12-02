@@ -135,7 +135,9 @@ const DEFAULT_SETTINGS = {
   animSpeed: 1, splash: true, glow: false, blur: 'light', ntBlobs: false, ntGrid: false, ripple: false,
   toolbarLabels: false, showBookmarksBar: true, showStatusBar: true, tabWidth: 190, compact: false,
   searchEngine: 'google', homepage: 'emi://newtab', startup: 'newtab',
-  adblock: true, blockTrackingPings: true, dnt: true, slop: false, slopSound: false, slopFacts: true, askDownload: false, closeWindowOnLastTab: false,
+  adblock: true, blockTrackingPings: true, dnt: true,
+  slop: false, slopSound: false, slopFacts: true, slopPython: false, slopPythonStep: 0,
+  askDownload: false, closeWindowOnLastTab: false,
   sleepMinutes: 15, lazyRestore: true, pauseWhenUnfocused: true, tabPreviews: true, tabPreviewImages: 'auto',
   linuxDisplayBackend: 'auto', closeAnimation: true, incognitoTheme: true,
   greeting: '', showClock: false, clock24: true, ntBg: '',
@@ -689,6 +691,11 @@ function navigate(t, input, deferLoad = false) {
   const url = resolveInput(input);
   if (t.google && /^file:/i.test(url)) return toast('Open local files in a regular tab');
   if (t.sleeping) setTabSleeping(t, false);
+  if (t.error?.code === 'CRASH') {
+    const crashedView = t.view;
+    t.view = null;
+    crashedView?.remove();
+  }
   t.error = null;
   if (url.startsWith('emi://')) {
     const name = url.slice(6).split(/[/?#]/)[0] || 'newtab';
@@ -730,25 +737,32 @@ function createView(t, url) {
   v.src = url;
   t.view = v;
   t.loading = true;
+  const isLiveView = () => t.view === v && !t.closing && t.error?.code !== 'CRASH';
 
   v.addEventListener('dom-ready', () => {
+    if (!isLiveView()) return;
     if (!t.ready) { t.ready = true; }
     if (t.zoom !== 1) v.setZoomFactor(t.zoom);
     if (t.muted) v.setAudioMuted(true);
     if (t === active) updateNav();
   });
-  v.addEventListener('did-start-loading', () => { t.loading = true; t.error = null; updateTab(t); if (t === active) { loadbar(true); renderError(t); } });
+  v.addEventListener('did-start-loading', () => {
+    if (!isLiveView()) return;
+    t.loading = true; t.error = null; updateTab(t);
+    if (t === active) { loadbar(true); renderError(t); }
+  });
   v.addEventListener('did-stop-loading', () => {
+    if (!isLiveView()) return;
     t.loading = false; updateTab(t);
     if (t === active) { loadbar(false); updateNav(); }
     reportSiteGraphVisit(t, t === active ? 'active' : 'open');
     if (nxSplit && (nxSplit.a === t || nxSplit.b === t)) reportSiteGraphSplit();
   });
-  v.addEventListener('did-navigate', e => { t.url = e.url; onNav(t); });
-  v.addEventListener('did-navigate-in-page', e => { if (e.isMainFrame) { t.url = e.url; onNav(t); } });
-  v.addEventListener('page-title-updated', e => { t.title = e.title; updateTab(t); addHistory(t); scheduleTabTimeline(); });
+  v.addEventListener('did-navigate', e => { if (isLiveView()) { t.url = e.url; onNav(t); } });
+  v.addEventListener('did-navigate-in-page', e => { if (e.isMainFrame && isLiveView()) { t.url = e.url; onNav(t); } });
+  v.addEventListener('page-title-updated', e => { if (isLiveView()) { t.title = e.title; updateTab(t); addHistory(t); scheduleTabTimeline(); } });
   v.addEventListener('page-favicon-updated', e => {
-    if (t.google || t.incognito) return;
+    if (t.google || t.incognito || !isLiveView()) return;
     t.favicon = e.favicons?.[0] || null;
     updateTab(t);
     addHistory(t, true);
@@ -757,19 +771,30 @@ function createView(t, url) {
   v.addEventListener('found-in-page', e => { if (t === active && e.result) $('#find-count').textContent = `${e.result.activeMatchOrdinal || 0}/${e.result.matches || 0}`; });
   v.addEventListener('enter-html-full-screen', () => { document.body.classList.add('html-fs'); syncViewportPreview(); });
   v.addEventListener('leave-html-full-screen', () => { document.body.classList.remove('html-fs'); syncViewportPreview(); });
-  v.addEventListener('media-started-playing', () => { t.audible = true; updateTab(t); });
-  v.addEventListener('media-paused', () => { t.audible = false; updateTab(t); });
+  v.addEventListener('media-started-playing', () => { if (isLiveView()) { t.audible = true; updateTab(t); } });
+  v.addEventListener('media-paused', () => { if (isLiveView()) { t.audible = false; updateTab(t); } });
   v.addEventListener('did-fail-load', e => {
-    if (!e.isMainFrame || e.errorCode === -3) return;
+    if (!e.isMainFrame || e.errorCode === -3 || !isLiveView()) return;
     t.error = { code: e.errorCode, desc: e.errorDescription, url: e.validatedURL || t.url };
     t.loading = false;
     updateTab(t);
     if (t === active) { renderError(t); loadbar(false); }
   });
-  v.addEventListener('render-process-gone', () => {
-    t.error = { code: 'CRASH', desc: 'This page crashed (render process gone)', url: t.url };
-    t.loading = false; updateTab(t);
-    if (t === active) renderError(t);
+  v.addEventListener('render-process-gone', e => {
+    if (t.view !== v || t.closing) return;
+    const desc = e.reason === 'oom' ? 'This tab ran out of memory.'
+      : e.reason === 'killed' || e.reason === 'memory-eviction' ? 'This tab’s page process was stopped.'
+        : 'This tab’s page process exited unexpectedly.';
+    t.error = { code: 'CRASH', desc, url: t.url };
+    t.ready = false;
+    t.loading = false;
+    t.audible = false;
+    updateTab(t);
+    if (t === active) {
+      closeFind();
+      loadbar(false);
+      renderError(t);
+    }
   });
   v.addEventListener('focus', () => closePop());
   if (!t.incognito) $('#views').appendChild(v);
@@ -864,6 +889,7 @@ function reload(hard) {
   const t = active;
   if (!t) return;
   if (t.internal) { renderInternal(t.internal); return; }
+  if (t.error?.code === 'CRASH') { navigate(t, t.error.url); return; }
   if (!t.ready) return;
   if (t.loading) { t.view.stop(); return; }
   hard ? t.view.reloadIgnoringCache() : t.view.reload();
@@ -1024,17 +1050,18 @@ function renderError(t) {
   const el = $('#errpage');
   if (!t || !t.error || t.internal) { el.classList.remove('show'); el.innerHTML = ''; return; }
   const e = t.error;
+  const crashed = e.code === 'CRASH';
   const offline = /INTERNET_DISCONNECTED|NAME_NOT_RESOLVED|PROXY|TUNNEL|CONNECTION/i.test(e.desc || '');
   el.innerHTML = `<div class="err">
     <div class="big">${icon(offline ? 'wifioff' : 'alert')}</div>
-    <h2>${offline ? "This site can't be reached" : 'Something went wrong'}</h2>
+    <h2>${crashed ? 'This tab stopped' : offline ? "This site can't be reached" : 'Something went wrong'}</h2>
     <p>${esc(hostOf(e.url) || e.url)}</p>
     <code>${esc(e.desc || 'Unknown error')} (${esc(e.code)})</code>
     ${/PROXY|TUNNEL|SOCKS/i.test(e.desc || '') && S.settings.vpn.enabled ? '<p style="margin-top:10px">Your browser proxy may be down. Try switching it off.</p>' : ''}
-    <div class="btns"><button class="btn primary" id="err-retry">${icon('reload')}Try again</button><button class="btn" id="err-home">${icon('home')}Home</button></div>
+    <div class="btns"><button class="btn primary" id="err-retry">${icon('reload')}${crashed ? 'Reload tab' : 'Try again'}</button><button class="btn" id="err-home">${icon('home')}Home</button></div>
   </div>`;
   el.classList.add('show');
-  $('#err-retry').onclick = () => { t.error = null; renderError(t); try { t.view.loadURL(e.url); } catch { t.view.src = e.url; } };
+  $('#err-retry').onclick = () => navigate(t, e.url);
   $('#err-home').onclick = () => navigate(t, 'emi://newtab');
 }
 
@@ -1492,7 +1519,6 @@ async function importDialog(welcome) {
 function selectThemePreset(k) {
   const s = S.settings;
   s.theme = k;
-  if (k === 'pixel-sakura') s.liveWallpaper = 'auto';
   if (THEMES[k]) { s.colors = { ...THEMES[k] }; delete s.colors.name; delete s.colors.style; }
 }
 function applyTheme(k) {
@@ -1952,6 +1978,7 @@ const SECTIONS = [
   ['account', 'user', 'Google account'],
   ['import', 'import', 'Import data'],
   ['appearance', 'palette', 'Appearance'],
+  ['slop', 'smile', 'Slop'],
   ['animations', 'sparkle', 'Animations'],
   ['layout', 'layout', 'Layout'],
   ['newtab', 'newtab', 'New tab'],
@@ -1975,6 +2002,32 @@ function fmtVal(v, f) {
   return v;
 }
 
+function errorReportingDescription() {
+  const scope = S.info.platform === 'win32'
+    ? 'Reports only crashes that close Nexio or prevent it from starting.'
+    : 'Reports crashes and selected startup, graphics and system integration errors.';
+  return scope + (S.info.errorReportingAvailable
+    ? ' Reports contain technical error codes and version information.'
+    : ' This build has no reporting service configured.');
+}
+
+function showErrorReportingPreference(enabled) {
+  S.info.errorReportingEnabled = enabled;
+  for (const input of $$('[data-error-reporting]')) input.checked = enabled;
+}
+
+async function changeErrorReporting(input) {
+  input.disabled = true;
+  try {
+    const result = await api.setErrorReporting(input.checked);
+    if (!result?.ok) throw new Error();
+    showErrorReportingPreference(result.enabled);
+  } catch {
+    input.checked = S.info.errorReportingEnabled !== false;
+    toast('Could not save error reporting preference', 'err');
+  } finally { input.disabled = false; }
+}
+
 function renderSettings(el) {
   const s = S.settings;
   const info = S.info;
@@ -1990,9 +2043,6 @@ function renderSettings(el) {
         <div class="btns"><button class="btn primary" id="set-import-browser">${icon('import')}Import from another browser…</button></div>
       </section>
       <section class="card" id="sec-appearance"><h2>${icon('palette')}Appearance</h2><p class="d">Pick a preset, then fine-tune any color.</p>
-        ${optToggle('slop', 'slop the browser pet', 'A cat who wanders along the bottom of the window. Click to pet, double-click to make him dance, right-click for more.')}
-        ${optToggle('slopSound', 'slop sound effects', 'Play meows, cookie crunches, and sounds for browser reactions.')}
-        ${optToggle('slopFacts', 'slop chatter', 'Let slop make occasional remarks while you browse.')}
         <div class="themes">${Object.entries(THEMES).map(([k, t]) => `<button class="theme ${s.theme === k ? 'on' : ''}" data-theme="${k}"><div class="pv" style="background:${t.bg}"><div class="a" style="background:${t.accent}"></div><div class="b" style="background:${t.panel2};border:1px solid ${t.border}"></div><div class="c" style="background:${t.muted}"></div></div><span class="nm">${esc(t.name)}</span></button>`).join('')}
           <button class="theme ${s.theme === 'custom' ? 'on' : ''}" data-theme="custom" title="Your own colors"><div class="pv" style="background:conic-gradient(from 90deg, #ff3b5c, #ff8a3d, #22ff66, #1fd1ff, #a874ff, #ff3b5c)"></div><span class="nm">Custom</span></button></div>
         <div class="colors">${[['bg', 'Background'], ['panel', 'Panels'], ['panel2', 'Raised'], ['border', 'Borders'], ['text', 'Text'], ['muted', 'Muted text'], ['accent', 'Accent']].map(([k, l]) => `<label><input type="color" data-color="${k}" value="${esc(s.colors[k].slice(0, 7))}"><span>${l}</span><code>${esc(s.colors[k].slice(0, 7))}</code></label>`).join('')}</div>
@@ -2003,6 +2053,13 @@ function renderSettings(el) {
         ${optToggle('glow', 'Glow effects', 'Soft accent glow on hover / focus')}
         ${optSelect('blur', 'Glass blur', 'Set the amount of blur for glass surfaces.', [['off', 'Off'], ['light', 'Light'], ['heavy', 'Heavy']])}
         ${optToggle('incognitoTheme', 'Incognito theme', 'Switch to the dark violet “ghost” look whenever an incognito tab is active')}
+      </section>
+      <section class="card" id="sec-slop"><h2>${icon('smile')}Slop</h2>
+        ${optToggle('slop', 'Slop the browser pet', 'Click to pet, double-click to dance, or right-click for more.')}
+        ${optToggle('slopSound', 'Sound effects', 'Play meows, cookie crunches, and sounds for browser reactions.')}
+        ${optToggle('slopFacts', 'Chatter', 'Let Slop make occasional remarks while you browse.')}
+        ${optSelect('devExperience', 'Programming experience', 'Adjusts the difficulty of Slop’s general developer tips.', NX_DEV_EXPERIENCE)}
+        ${optToggle('slopPython', 'Python from scratch', 'Hear short Python lessons in order. Turn on Slop and chatter for automatic lessons, or right-click Slop for the next lesson.')}
       </section>
       <section class="card" id="sec-animations"><h2>${icon('sparkle')}Animations</h2>
         ${optRange('animSpeed', 'Animation duration', '0 turns motion off. The system’s reduced-motion preference takes priority.', 0, 2, .1, 'x')}
@@ -2060,6 +2117,8 @@ function renderSettings(el) {
         <table class="kbd-table">${sc.map(([k, d]) => `<tr><td>${esc(d)}</td><td>${k.split(' / ').map(x => `<kbd class="k">${esc(x)}</kbd>`).join(' ')}</td></tr>`).join('')}</table>
       </section>
       <section class="card" id="sec-data"><h2>${icon('database')}Privacy & data</h2>
+        <div class="opt"><div class="ol"><b>Anonymous error reporting</b><small>${errorReportingDescription()}</small></div>
+          <div class="oc"><label class="switch"><input type="checkbox" aria-label="Anonymous error reporting" data-error-reporting ${info.errorReportingEnabled !== false ? 'checked' : ''}><b></b></label></div></div>
         <div class="btns">
           <button class="btn" data-clear="history">${icon('history')}Clear history</button>
           <button class="btn" data-clear="cookies">${icon('database')}Clear cookies</button>
@@ -2135,6 +2194,7 @@ function settingChanged(key) {
 }
 function bindSettings(el) {
   const s = S.settings;
+  $('[data-error-reporting]', el).onchange = e => void changeErrorReporting(e.target);
   $$('.set-nav button', el).forEach(b => b.addEventListener('click', () => scrollToSection(b.dataset.sec)));
   $$('[data-key]', el).forEach(inp => {
     const ev = inp.type === 'range' ? 'input' : inp.tagName === 'SELECT' || inp.type === 'checkbox' ? 'change' : 'input';
@@ -2325,6 +2385,7 @@ function wireChrome() {
     updateStatus();
   });
   api.on('shortcut', c => runShortcut(c));
+  api.on('error-reporting:changed', showErrorReportingPreference);
   api.on('download', d => onDownload(d)); // late-bound so later scripts can upgrade the handler
   api.on('download:clear', clearPrivate => {
     S.downloads = S.downloads.filter(d => d.state === 'progressing' || (d.privateSession && !clearPrivate));

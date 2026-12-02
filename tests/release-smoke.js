@@ -120,6 +120,8 @@ async function probe(existing) {
       'openBookmarkLibrary();' +
       'const library = !!document.querySelector(".library-search");' +
       'await nxOpenSiteGraph("bm:");' +
+      'for (let attempt = 0; siteGraphPanel.view?.kind !== "bookmarks" && attempt < 30; attempt++) {' +
+        'await new Promise(resolve => setTimeout(resolve, 25)); }' +
       'const graph = !!siteGraphPanel.view && siteGraphPanel.view.kind === "bookmarks";' +
       'await toggleStickyNotes();' +
       'const notes = !stickyNotes.root.hidden && !!stickyNotes.selected;' +
@@ -130,6 +132,22 @@ async function probe(existing) {
       'return { persisted, loaded, library, graph, notes, noteRestored };' +
     '})()');
     assert.deepEqual(result, { persisted: existing, loaded: existing, library: true, graph: true, notes: true, noteRestored: existing });
+    const reporting = await evaluate(`(async () => {
+      openPage('settings', 'data');
+      const toggle = document.querySelector('#sec-data [data-error-reporting]');
+      if (!toggle) throw new Error('Privacy settings did not render the error reporting toggle');
+      const initial = toggle.checked;
+      const initialPreference = (await api.info()).errorReportingEnabled;
+      if (!${existing}) {
+        toggle.click();
+        for (let attempt = 0; toggle.disabled && attempt < 50; attempt++) {
+          await new Promise(resolve => setTimeout(resolve, 20));
+        }
+      }
+      return { initial, initialPreference, checked: toggle.checked, enabled: (await api.info()).errorReportingEnabled };
+    })()`);
+    assert.deepEqual(reporting, { initial: !existing, initialPreference: !existing, checked: false, enabled: false },
+      'Error reporting starts on and the opt-out survives restarting the packaged browser');
     await evaluate("setTimeout(() => api.win('close'), 0); true");
     const resultExit = await Promise.race([exited, delay(7000, null, { ref: false })]);
     assert.deepEqual(resultExit, { code: 0, signal: null }, 'Nexio must close cleanly');
@@ -148,7 +166,7 @@ async function probe(existing) {
     fs.mkdirSync(profile);
     await probe(false);
     await probe(true);
-    console.log('Nexio started with a clean and an existing profile. Bookmark Library, Site Graph, and Notepad opened.');
+    console.log('Nexio started with a clean and an existing profile. Library, Site Graph, Notepad, and error reporting preference passed.');
   } finally {
     fs.rmSync(temp, { recursive: true, force: true, maxRetries: 4, retryDelay: 250 });
   }

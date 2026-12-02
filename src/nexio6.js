@@ -460,7 +460,9 @@ nxOnboarding = function () {
   const w = document.createElement('div');
   w.id = 'onb';
   w.className = 'onb2';
-  const PICKS = ['iced-graphite', 'iced-slate', 'iced-ember', 'winter-pine-dark', 'winter-pine-light', 'winter', 'iced-frost', 'iced-light', 'pixel-sakura', 'xeno', 'vice', 'lagoon', 'plaza', 'pocket', 'p5', 'midnight'];
+  const THEMES_IN_SETUP = Object.entries(THEMES);
+  const WALLPAPERS = [['auto', 'Match the theme'], ['constellation', 'Constellation'], ['aurora', 'Aurora'], ['fireflies', 'Fireflies'], ['off', 'Off']];
+  if (!WALLPAPERS.some(([key]) => key === s.liveWallpaper)) WALLPAPERS.splice(1, 0, [s.liveWallpaper, 'Current selection']);
   const STEPS = ['Welcome', 'Theme', 'About you', 'Import', 'Features', 'Default browser', 'Done'];
   const mock = () => `<div class="onb-mock"><div class="mk-top"><span class="mk-logo">${logoSvg()}</span><span class="mk-tab on"><i></i>New tab</span><span class="mk-tab"><i></i>Music</span><span class="mk-tab"><i></i>Docs</span></div>
     <div class="mk-bar"><span></span><span></span><span class="mk-url">Search or enter address</span></div>
@@ -470,17 +472,30 @@ nxOnboarding = function () {
     ['yt', 'play', 'YouTube ad skipper', 'Skips video ads when they start'],
     ['passwordManager', 'key', 'Password manager', 'Encrypted on this PC, fills logins for you'],
     ['searchSuggest', 'search', 'Search suggestions', 'Sends what you type to your search engine'],
+    ['errorReporting', 'info', 'Anonymous error reporting', errorReportingDescription()],
     ['sidebar', 'sidebar', 'Sidebar', 'ChatGPT, WhatsApp, Discord and notes on the side'],
     ['memorySaver', 'cpu', 'Memory saver', 'Puts tabs you haven’t used in a while to sleep'],
+    ['startup', 'history', 'Restore tabs at startup', 'Continue where you left off'],
+    ['showBookmarksBar', 'star', 'Bookmarks bar', 'Keep bookmarks visible below the address bar'],
+    ['showClock', 'history', 'New tab clock', 'Show the time on the new tab page'],
     ['slop', 'smile', 'slop', 'A cat who wanders around and talks while you browse']
   ];
-  const featureOn = k => k === 'yt' ? (s.plugins || {})['yt-adskip'] !== false : k === 'memorySaver' ? !!+s.memorySaver : !!s[k];
+  const featureOn = k => ({
+    yt: (s.plugins || {})['yt-adskip'] !== false,
+    startup: s.startup === 'restore',
+    errorReporting: S.info.errorReportingEnabled !== false
+  })[k] ?? !!s[k];
   const steps = [
     () => `<div class="onb-hero"><div class="onb-logo">${logoSvg()}</div><h1>Welcome to Nexio</h1>
       <p>Pick a theme, bring your bookmarks over and you’re done. Everything here can be changed later in Settings.</p><button class="btn primary big" data-next>Get started</button></div>`,
-    () => `<h2>Pick a theme</h2><p class="onb-sub">Each theme has its own new tab page. You can switch whenever.</p>
-      <div class="onb-look">${mock()}<div class="onb-themes">${PICKS.filter(k => THEMES[k]).map(k => `<button class="onb-theme ${s.theme === k ? 'on' : ''}" data-theme-pick="${k}"><span class="pv pv-${k}" style="background:${THEMES[k].bg}"><i style="background:${THEMES[k].accent}"></i><i style="background:${THEMES[k].panel2}"></i></span><b>${esc(THEMES[k].name)}</b></button>`).join('')}</div></div>
-      <label class="onb-row"><span>Animated background on the new tab</span><span class="switch"><input type="checkbox" id="onb-live" ${s.liveWallpaper !== 'off' ? 'checked' : ''}><b></b></span></label>`,
+    () => `<h2>Pick a theme</h2>
+      <div class="onb-look"><div>${mock()}
+        <label class="onb-row onb-wallpaper"><span>New tab animation</span><select class="inp" id="onb-live">${WALLPAPERS.map(([key, label]) => `<option value="${esc(key)}" ${s.liveWallpaper === key ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+      </div><div class="onb-theme-picker">
+        <input class="inp" type="search" id="onb-theme-search" aria-label="Search themes" placeholder="Search themes">
+        <div class="onb-themes">${THEMES_IN_SETUP.map(([key, theme]) => `<button class="onb-theme ${s.theme === key ? 'on' : ''}" aria-pressed="${s.theme === key}" data-theme-pick="${esc(key)}"><span class="pv pv-${key}" style="background:${theme.bg}"><i style="background:${theme.accent}"></i><i style="background:${theme.panel2}"></i></span><b>${esc(theme.name)}</b></button>`).join('')}</div>
+        <p id="onb-no-themes" role="status" hidden>No matching themes.</p>
+      </div></div>`,
     () => `<h2>About you</h2><p class="onb-sub">All optional. Your name only shows up on the new tab page.</p>
       <label class="onb-name"><small>What should Nexio call you?</small><input class="inp" id="onb-name" maxlength="24" placeholder="Name" value="${esc(s.userName || '')}" spellcheck="false"></label>
       <div class="onb-choice"><small>Where do tabs go?</small><div class="onb-cards">
@@ -488,14 +503,14 @@ nxOnboarding = function () {
         <button class="onb-card2 ${s.verticalTabs ? 'on' : ''}" data-vt="1"><span class="lay lay-v"><i></i><i></i><i></i><b></b></span><b>On the side</b><small>Easier with 20+ tabs open</small></button></div></div>
       <div class="onb-choice"><small>How much animation?</small><div class="onb-cards three">
         ${[['silky', 'Silky', 'All of it'], ['balanced', 'Balanced', 'The default'], ['extreme', 'Extreme', 'Almost none, for older PCs']].map(([k, t, d]) => `<button class="onb-card2 ${(s.perfMode || 'balanced') === k ? 'on' : ''}" data-perf="${k}"><b>${t}</b><small>${d}</small></button>`).join('')}</div></div>
-      <label class="onb-row"><span>I build websites <small>(adds the dev kit to the toolbar)</small></span><span class="switch"><input type="checkbox" id="onb-dev" ${s.devToolbar ? 'checked' : ''}><b></b></span></label>
-      <div id="onb-dev-question" ${s.devToolbar ? '' : 'hidden'}><label class="onb-row"><span>Developer experience <small>(optional)</small></span><select class="inp" id="onb-dev-experience">${nxDevExperienceOptions()}</select></label></div>`,
+      <label class="onb-row"><span>I am a developer <small>(adds the dev kit to the toolbar)</small></span><span class="switch"><input type="checkbox" id="onb-dev" ${s.devToolbar ? 'checked' : ''}><b></b></span></label>
+      <div id="onb-dev-question" ${s.devToolbar ? '' : 'hidden'}><label class="onb-row"><span>Programming experience <small>(optional)</small></span><select class="inp" id="onb-dev-experience">${nxDevExperienceOptions()}</select></label></div>`,
     () => `<h2>Import</h2><p class="onb-sub">Copy bookmarks and history from the browser you used before. It all stays on this PC.</p>
       <div class="onb-list" aria-live="polite">${sources?.length ? sources.map((x, i) => `<label class="imp-src"><input type="radio" name="onbsrc" value="${i}" ${i === 0 ? 'checked' : ''}><span class="imp-mark">${BROWSER_MARK[x.id] || '?'}</span><span class="imp-name"><b>${esc(x.browser)}</b><small>${esc(x.profile)}</small></span><i class="imp-dot"></i></label>`).join('') : sources ? '<div class="imp-none">Didn’t find another browser on this PC. You can skip this step.</div>' : '<div class="imp-none">Looking for browser profiles…</div>'}</div>
       <div class="onb-status" id="onb-imp"></div>
-      ${sources?.length ? `<button class="btn" id="onb-import">Import</button>` : ''}`,
+      ${sources?.length ? `<div class="onb-import-choices"><label><input type="checkbox" id="onb-import-bookmarks" checked> Bookmarks</label><label><input type="checkbox" id="onb-import-history" checked> History</label><button class="btn" id="onb-import">Import</button></div>` : ''}`,
     () => `<h2>Features</h2><p class="onb-sub">Turn off whatever you don’t want. These are all in Settings later too.</p>
-      <div class="onb-powers">${FEATURES.map(([k, ic, t, d]) => `<label class="onb-power"><span class="pw-i">${k === 'slop' ? '<img src="assets/slop/deadpan.png" alt="">' : icon(ic)}</span><span class="pw-t"><b>${t}</b><small>${d}</small></span><span class="switch"><input type="checkbox" data-power="${k}" ${featureOn(k) ? 'checked' : ''}><b></b></span></label>`).join('')}</div>`,
+      <div class="onb-powers">${FEATURES.map(([k, ic, t, d]) => `<label class="onb-power"><span class="pw-i">${k === 'slop' ? '<img src="assets/slop/deadpan.png" alt="">' : icon(ic)}</span><span class="pw-t"><b>${t}</b><small>${d}</small></span><span class="switch"><input type="checkbox" ${k === 'errorReporting' ? 'data-error-reporting' : `data-power="${k}"`} ${featureOn(k) ? 'checked' : ''}><b></b></span></label>`).join('')}</div>`,
     () => `<h2>Default browser</h2><p class="onb-sub">Make links from other apps open in Nexio.</p>
       <div class="onb-default"><button class="btn primary big" id="onb-default">Set Nexio as default</button><small>${navigator.platform.startsWith('Win') ? 'Windows will open its Default apps page. Pick Nexio there.' : navigator.platform.startsWith('Mac') ? 'Choose Nexio under Default web browser in Desktop &amp; Dock.' : ''}</small></div>`,
     () => `<div class="onb-hero done">${s.slop ? '<img class="onb-slop" src="assets/slop/deadpan.png" alt="slop">' : `<div class="onb-logo">${logoSvg()}</div>`}<h1>That’s it${s.userName ? ', ' + esc(s.userName) : ''}.</h1>
@@ -527,6 +542,7 @@ nxOnboarding = function () {
   const show = dir => {
     for (const animation of body.getAnimations()) animation.cancel();
     body.innerHTML = steps[i]();
+    body.scrollTop = 0;
     if (dir && dur(250)) body.animate([{ opacity: 0, transform: `translateX(${12 * dir}px)` }, { opacity: 1, transform: 'none' }], {
       duration: dur(250), easing: 'ease-out'
     });
@@ -548,8 +564,15 @@ nxOnboarding = function () {
   const bind = () => {
     $$('[data-next]', body).forEach(b => b.onclick = () => { i++; show(1); });
     const fin = $('[data-finish]', body); if (fin) fin.onclick = finish;
-    $$('[data-theme-pick]', body).forEach(b => b.onclick = () => {
-      $$('[data-theme-pick]', body).forEach(x => x.classList.toggle('on', x === b));
+    const themeButtons = $$('[data-theme-pick]', body);
+    const themeSearch = $('#onb-theme-search', body);
+    if (themeSearch) themeSearch.oninput = () => {
+      const query = themeSearch.value.trim().toLowerCase();
+      for (const button of themeButtons) button.hidden = !button.textContent.toLowerCase().includes(query);
+      $('#onb-no-themes', body).hidden = themeButtons.some(button => !button.hidden);
+    };
+    themeButtons.forEach(b => b.onclick = () => {
+      themeButtons.forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
       nxFadeTheme(() => {
         s.themeCss = '';
         selectThemePreset(b.dataset.themePick);
@@ -557,18 +580,21 @@ nxOnboarding = function () {
         if (!w.classList.contains('out')) bgScene();
       });
     });
-    const live = $('#onb-live', body); if (live) live.onchange = () => { s.liveWallpaper = live.checked ? 'auto' : 'off'; saveSettings(); bgScene(); };
+    const live = $('#onb-live', body); if (live) live.onchange = () => { s.liveWallpaper = live.value; saveSettings(); bgScene(); };
     const nm = $('#onb-name', body); if (nm) { nm.oninput = () => { s.userName = nm.value.trim().slice(0, 24); saveSettings(); }; nm.onkeydown = e => { if (e.key === 'Enter') { i++; show(1); } }; setTimeout(() => nm.focus(), 120); }
     $$('[data-vt]', body).forEach(b => b.onclick = () => { s.verticalTabs = b.dataset.vt === '1'; saveSettings(); if (typeof nxApplyVTabs === 'function') nxApplyVTabs(); $$('[data-vt]', body).forEach(x => x.classList.toggle('on', x === b)); });
-    $$('[data-perf]', body).forEach(b => b.onclick = () => { nxSetPerf(b.dataset.perf); $$('[data-perf]', body).forEach(x => x.classList.toggle('on', x === b)); });
+    $$('[data-perf]', body).forEach(b => b.onclick = () => { nxSetPerf(b.dataset.perf); bgScene(); $$('[data-perf]', body).forEach(x => x.classList.toggle('on', x === b)); });
     const imp = $('#onb-import', body);
     if (imp) imp.onclick = async () => {
       const src = sources[+(($('input[name=onbsrc]:checked', body) || {}).value)];
       if (!src) return;
-      imp.disabled = true; $('#onb-imp', body).innerHTML = `<span class="spinner"></span>Importing from ${esc(src.browser)}…`;
-      const r = await api.importRun(src.idx, { bookmarks: true, history: true });
+      const options = { bookmarks: $('#onb-import-bookmarks', body).checked, history: $('#onb-import-history', body).checked };
+      if (!options.bookmarks && !options.history) return;
+      const status = $('#onb-imp', body);
+      imp.disabled = true; status.innerHTML = `<span class="spinner"></span>Importing from ${esc(src.browser)}…`;
+      const r = await api.importRun(src.idx, options);
       const { nb, nh } = mergeImport(r, src.browser);
-      $('#onb-imp', body).innerHTML = `<span class="imp-ok">${icon('check')}</span>Got ${nb} bookmarks and ${nh.toLocaleString()} history entries from ${esc(src.browser)}`;
+      status.innerHTML = `<span class="imp-ok">${icon('check')}</span>Got ${nb} bookmarks and ${nh.toLocaleString()} history entries from ${esc(src.browser)}`;
       imp.remove();
     };
     $$('[data-power]', body).forEach(c => c.onchange = () => {
@@ -576,10 +602,14 @@ nxOnboarding = function () {
       if (k === 'yt') s.plugins = { ...(s.plugins || {}), 'yt-adskip': c.checked };
       else if (k === 'sidebar') { s.sidebar = c.checked; nxRenderSidebar(); }
       else if (k === 'memorySaver') s.memorySaver = c.checked ? 8 : 0;
+      else if (k === 'startup') s.startup = c.checked ? 'restore' : 'newtab';
+      else if (k === 'showBookmarksBar') { s.showBookmarksBar = c.checked; settingChanged(k); return; }
       else if (k === 'slop') { s.slop = c.checked; saveSettings(); nxSyncSlop(); return; }
       else s[k] = c.checked;
       saveSettings();
     });
+    const reporting = $('[data-error-reporting]', body);
+    if (reporting) reporting.onchange = () => void changeErrorReporting(reporting);
     const dev = $('#onb-dev', body);
     if (dev) {
       dev.onchange = () => {
