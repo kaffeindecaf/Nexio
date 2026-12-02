@@ -1,7 +1,7 @@
 {
   "name": "nexio",
   "productName": "Nexio",
-  "version": "2.9.9",
+  "version": "2.9.8",
   "description": "Nexio",
   "main": "main.js",
   "author": "emilio p",
@@ -11,7 +11,8 @@
     "icon": "node build/gen-icon.js",
     "dist": "node build/gen-icon.js && node build/gen-installer-art.js && electron-builder --win nsis --x64 --publish never",
     "dist:portable": "node build/gen-icon.js && electron-builder --win portable --x64 --publish never",
-    "dist:linux": "node build/gen-icon.js && electron-builder --linux AppImage tar.gz --x64 --publish never"
+    "dist:linux": "node build/gen-icon.js && electron-builder --linux AppImage tar.gz --x64 --publish never",
+    "dist:mac": "node build/gen-icon.js --mac && electron-builder --mac dmg --universal --publish never"
   },
   "build": {
     "appId": "com.emi.broswer",
@@ -27,16 +28,13 @@
       "build/icon.png",
       "package.json"
     ],
-    "extraResources": [
-      {
-        "from": "tor",
-        "to": "tor",
-        "filter": [
-          "**/*"
-        ]
-      }
-    ],
     "win": {
+      "extraResources": [
+        {
+          "from": "tor",
+          "to": "tor"
+        }
+      ],
       "target": [
         {
           "target": "nsis",
@@ -69,7 +67,40 @@
       "include": "build/installer.nsh"
     },
     "copyright": "Nexio — made by emilio p (and kaffein)",
+    "mac": {
+      "category": "public.app-category.utilities",
+      "icon": "build/icon-mac.png",
+      "artifactName": "Nexio-${version}-mac.${ext}",
+      "protocols": [
+        {
+          "name": "Web links",
+          "schemes": [
+            "http",
+            "https"
+          ]
+        }
+      ],
+      "fileAssociations": [
+        {
+          "ext": "pdf",
+          "name": "PDF document",
+          "role": "Viewer",
+          "rank": "Alternate"
+        }
+      ],
+      "extendInfo": {
+        "NSCameraUsageDescription": "Nexio uses the camera when you allow a site to access it.",
+        "NSMicrophoneUsageDescription": "Nexio uses the microphone when you allow a site to access it.",
+        "NSAudioCaptureUsageDescription": "Nexio shares system audio when you choose to include it in a screen share."
+      }
+    },
     "linux": {
+      "extraResources": [
+        {
+          "from": "tor",
+          "to": "tor"
+        }
+      ],
       "target": [
         "AppImage",
         "tar.gz"
@@ -79,8 +110,17 @@
       "executableName": "nexio",
       "artifactName": "Nexio-${version}.${ext}",
       "synopsis": "Nexio web browser",
-      "mimeTypes": ["x-scheme-handler/http", "x-scheme-handler/https", "application/pdf"],
-      "extraFiles": [{"from": "build/linux-desktop.sh", "to": "linux-desktop.sh"}]
+      "mimeTypes": [
+        "x-scheme-handler/http",
+        "x-scheme-handler/https",
+        "application/pdf"
+      ],
+      "extraFiles": [
+        {
+          "from": "build/linux-desktop.sh",
+          "to": "linux-desktop.sh"
+        }
+      ]
     },
     "electronFuses": {
       "runAsNode": false,
@@ -99,7 +139,9 @@
     "@ghostery/adblocker": "^2.20.3",
     "adm-zip": "0.6.1",
     "openpgp": "6.3.3",
-    "qrcode": "^1.5.4"
+    "qrcode": "^1.5.4",
+    "semver": "7.8.6"
   },
   "desktopName": "nexio.desktop"
 }
+

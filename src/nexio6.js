@@ -459,7 +459,7 @@ nxOnboarding = async function () {
   const w = document.createElement('div');
   w.id = 'onb';
   w.className = 'onb2';
-  const PICKS = ['iced-graphite', 'iced-slate', 'iced-ember', 'iced-frost', 'iced-light', 'pixel-sakura', 'xeno', 'vice', 'lagoon', 'plaza', 'pocket', 'p5', 'midnight'];
+  const PICKS = ['iced-graphite', 'iced-slate', 'iced-ember', 'winter-pine-dark', 'winter-pine-light', 'winter', 'iced-frost', 'iced-light', 'pixel-sakura', 'xeno', 'vice', 'lagoon', 'plaza', 'pocket', 'p5', 'midnight'];
   const STEPS = ['Welcome', 'Theme', 'About you', 'Import', 'Features', 'Default browser', 'Done'];
   const mock = () => `<div class="onb-mock"><div class="mk-top"><span class="mk-logo">${logoSvg()}</span><span class="mk-tab on"><i></i>New tab</span><span class="mk-tab"><i></i>Music</span><span class="mk-tab"><i></i>Docs</span></div>
     <div class="mk-bar"><span></span><span></span><span class="mk-url">Search or enter address</span></div>
@@ -496,7 +496,7 @@ nxOnboarding = async function () {
     () => `<h2>Features</h2><p class="onb-sub">Turn off whatever you don’t want. These are all in Settings later too.</p>
       <div class="onb-powers">${FEATURES.map(([k, ic, t, d]) => `<label class="onb-power"><span class="pw-i">${k === 'slop' ? '<img src="assets/slop/deadpan.png" alt="">' : icon(ic)}</span><span class="pw-t"><b>${t}</b><small>${d}</small></span><span class="switch"><input type="checkbox" data-power="${k}" ${featureOn(k) ? 'checked' : ''}><b></b></span></label>`).join('')}</div>`,
     () => `<h2>Default browser</h2><p class="onb-sub">Make links from other apps open in Nexio.</p>
-      <div class="onb-default"><button class="btn primary big" id="onb-default">Set Nexio as default</button><small>${navigator.platform.startsWith('Win') ? 'Windows will open its Default apps page. Pick Nexio there.' : ''}</small></div>`,
+      <div class="onb-default"><button class="btn primary big" id="onb-default">Set Nexio as default</button><small>${navigator.platform.startsWith('Win') ? 'Windows will open its Default apps page. Pick Nexio there.' : navigator.platform.startsWith('Mac') ? 'Choose Nexio under Default web browser in Desktop &amp; Dock.' : ''}</small></div>`,
     () => `<div class="onb-hero done">${s.slop ? '<img class="onb-slop" src="assets/slop/deadpan.png" alt="slop">' : `<div class="onb-logo">${logoSvg()}</div>`}<h1>That’s it${s.userName ? ', ' + esc(s.userName) : ''}.</h1>
       <p class="onb-summary">${esc([(THEMES[s.theme] || {}).name || 'Custom theme', s.verticalTabs ? 'tabs on the side' : 'tabs on top', ({ silky: 'silky', balanced: 'balanced', extreme: 'extreme' }[s.perfMode] || 'balanced') + ' motion', s.adblock !== false ? 'ad blocker on' : 'ad blocker off'].join(', '))}.</p>
       <button class="btn primary big" data-finish>Finish setup</button></div>`
@@ -540,9 +540,13 @@ nxOnboarding = async function () {
     $$('[data-next]', body).forEach(b => b.onclick = () => { i++; show(1); });
     const fin = $('[data-finish]', body); if (fin) fin.onclick = finish;
     $$('[data-theme-pick]', body).forEach(b => b.onclick = () => {
-      applyTheme(b.dataset.themePick);
       $$('[data-theme-pick]', body).forEach(x => x.classList.toggle('on', x === b));
-      bgScene();
+      nxFadeTheme(() => {
+        s.themeCss = '';
+        selectThemePreset(b.dataset.themePick);
+        settingChanged('theme');
+        if (!w.classList.contains('out')) bgScene();
+      });
     });
     const live = $('#onb-live', body); if (live) live.onchange = () => { s.liveWallpaper = live.checked ? 'auto' : 'off'; saveSettings(); bgScene(); };
     const nm = $('#onb-name', body); if (nm) { nm.oninput = () => { s.userName = nm.value.trim().slice(0, 24); saveSettings(); }; nm.onkeydown = e => { if (e.key === 'Enter') { i++; show(1); } }; setTimeout(() => nm.focus(), 120); }

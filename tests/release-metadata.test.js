@@ -12,7 +12,8 @@ const version = '2.9.1';
 const assets = {
   'windows-nsis-x64': 'Nexio-Setup.exe',
   'linux-appimage-x64': 'Nexio-2.9.1.AppImage',
-  'linux-tar-x64': 'Nexio-2.9.1.tar.gz'
+  'linux-tar-x64': 'Nexio-2.9.1.tar.gz',
+  'macos-dmg-universal': 'Nexio-2.9.1-mac.dmg'
 };
 
 async function fixture(t) {
@@ -22,7 +23,7 @@ async function fixture(t) {
   return directory;
 }
 
-test('the manifest binds a release version to all three package digests', async t => {
+test('the manifest binds a release version to every platform package digest', async t => {
   const directory = await fixture(t);
   await writeReleaseMetadata(directory, version, 'v' + version);
   const manifest = JSON.parse(await fs.readFile(path.join(directory, 'update-manifest.json'), 'utf8'));
