@@ -145,7 +145,7 @@ const tabCanvas = (() => {
     $('[data-card-clips]', node).onclick = event => canvasClips.open(event.currentTarget, tab.url);
     $('[data-close]', node).onclick = () => closeTab(tab, { keepWindow: true });
     node.ondblclick = event => {
-      if (!suppressDoubleClick && !event.target.closest('button')) expand(tab);
+      if (!event.ctrlKey && !suppressDoubleClick && !event.target.closest('button')) expand(tab);
     };
     views.appendChild(node);
     return card;
@@ -400,7 +400,8 @@ const tabCanvas = (() => {
     const handle = event.target.closest('.tab-canvas-resize');
     if (!handle && event.target.closest('button')) return;
     const card = cardsByNode.get(event.target.closest('.tab-canvas-card'));
-    const mode = handle ? 'resize' : card && event.target.closest('header') ? 'move' : 'pan';
+    const mode = event.ctrlKey ? 'pan' : handle ? 'resize' : card ? 'move' : null;
+    if (!mode) return;
     suppressDoubleClick = false;
     drag = { id: event.pointerId, x: event.clientX, y: event.clientY, mode, card,
       startX: mode === 'pan' ? camera.x : card.x, startY: mode === 'pan' ? camera.y : card.y,
@@ -408,6 +409,7 @@ const tabCanvas = (() => {
   });
   content.addEventListener('pointermove', event => {
     if (!drag || drag.id !== event.pointerId) return;
+    if (drag.mode === 'pan' && !event.ctrlKey) { endDrag(event); return; }
     const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
     if (!suppressDoubleClick && Math.hypot(dx, dy) < 4) return;
     if (!content.hasPointerCapture(event.pointerId)) content.setPointerCapture(event.pointerId);
@@ -429,6 +431,10 @@ const tabCanvas = (() => {
   window.addEventListener('pointerup', endDrag);
   window.addEventListener('pointercancel', endDrag);
   content.addEventListener('lostpointercapture', endDrag);
+  for (const type of ['keydown', 'keyup']) {
+    window.addEventListener(type, event => content.classList.toggle('tab-canvas-pan-ready', event.ctrlKey));
+  }
+  window.addEventListener('blur', () => content.classList.remove('tab-canvas-pan-ready'));
   content.addEventListener('wheel', event => {
     if (!overview() || !event.target.closest('#tab-canvas-backdrop, .tab-canvas-card')) return;
     event.preventDefault();

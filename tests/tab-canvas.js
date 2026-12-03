@@ -114,23 +114,52 @@ async function probe() {
     const image = await win.webContents.capturePage();
     await fs.writeFile(process.env.NEXIO_CANVAS_SCREENSHOT, image.toPNG());
   }
-  const cardPoint = await run(`(() => {
+  const cardPoint = () => run(`(() => {
     const card = document.querySelector('[aria-label="Expand Field reading notes"]').closest('.tab-canvas-card');
     const rect = card.getBoundingClientRect();
     return { x: Math.round(rect.left + rect.width * .5), y: Math.round(rect.top + rect.height * .6) };
   })()`);
   const camera = () => run("document.querySelector('#views').style.getPropertyValue('--canvas-camera')");
   const send = (type, position, extra = {}) => win.webContents.sendInputEvent({ type, ...position, ...extra });
+  const dragFrom = (position, dx, dy, modifiers = []) => {
+    const end = { x: position.x + dx, y: position.y + dy };
+    send('mouseDown', position, { button: 'left', clickCount: 1, modifiers });
+    send('mouseMove', end, { button: 'left', modifiers: [...modifiers, 'leftButtonDown'] });
+    send('mouseUp', end, { button: 'left', clickCount: 1, modifiers });
+  };
+  const secondPosition = () => run("document.querySelector('[aria-label=\"Expand Field reading notes\"]').closest('.tab-canvas-card').style.left");
+  const backdropPoint = () => run(`(() => {
+    const rect = document.querySelector('#tab-canvas-backdrop').getBoundingClientRect();
+    for (let x = Math.ceil(rect.left + 8); x < rect.right - 60; x += 20) {
+      for (let y = Math.ceil(rect.top + 8); y < rect.bottom - 60; y += 20) {
+        if (document.elementFromPoint(x, y)?.closest('#tab-canvas-backdrop')) return { x, y };
+      }
+    }
+    return null;
+  })()`);
   win.focus();
   win.webContents.focus();
   const beforeDrag = await camera();
-  send('mouseDown', cardPoint, { button: 'left', clickCount: 1 });
-  send('mouseMove', { x: cardPoint.x + 74, y: cardPoint.y + 35 }, { button: 'left', modifiers: ['leftButtonDown'] });
-  send('mouseUp', { x: cardPoint.x + 74, y: cardPoint.y + 35 }, { button: 'left', clickCount: 1 });
-  await eventually(async () => await camera() !== beforeDrag, 'Left drag should pan the canvas');
+  const blank = await backdropPoint();
+  assert.ok(blank, 'Canvas should expose a backdrop hit target');
+  dragFrom(blank, 40, 26);
+  await settleCanvas();
+  assert.equal(await camera(), beforeDrag, 'Plain drag on the backdrop should leave the camera still');
+  const beforeCard = await secondPosition();
+  dragFrom(await cardPoint(), 42, 23);
+  await eventually(async () => await secondPosition() !== beforeCard, 'Plain drag on a card body should move that card');
+  assert.equal(await camera(), beforeDrag, 'Moving a tab should leave the camera still');
+  const movedCard = await secondPosition();
+  dragFrom(await cardPoint(), 64, 30, ['control']);
+  await eventually(async () => await camera() !== beforeDrag, 'Ctrl+left-drag should pan the canvas');
+  assert.equal(await secondPosition(), movedCard, 'Panning over a tab should leave its canvas coordinates unchanged');
   const beforeZoom = await run("document.querySelector('.tab-canvas-tools output').value");
-  send('mouseMove', { x: cardPoint.x + 74, y: cardPoint.y + 35 });
-  send('mouseWheel', { x: cardPoint.x + 74, y: cardPoint.y + 35 }, { deltaX: 0, deltaY: 120, canScroll: true });
+  const wheel = await backdropPoint();
+  assert.ok(wheel, 'Canvas should expose a wheel hit target');
+  win.webContents.debugger.attach();
+  try {
+    await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel', ...wheel, deltaX: 0, deltaY: -120 });
+  } finally { win.webContents.debugger.detach(); }
   await eventually(async () => await run("document.querySelector('.tab-canvas-tools output').value") !== beforeZoom,
     'Wheel should zoom the canvas');
   const zoomedIn = await run("parseInt(document.querySelector('.tab-canvas-tools output').value)");
@@ -141,10 +170,11 @@ async function probe() {
   await wait(250);
   await run("document.querySelector('[data-fit]').click()");
   await settleCanvas();
-  send('mouseDown', cardPoint, { button: 'left', clickCount: 1 });
-  send('mouseUp', cardPoint, { button: 'left', clickCount: 1 });
-  send('mouseDown', cardPoint, { button: 'left', clickCount: 2 });
-  send('mouseUp', cardPoint, { button: 'left', clickCount: 2 });
+  const expandPoint = await cardPoint();
+  send('mouseDown', expandPoint, { button: 'left', clickCount: 1 });
+  send('mouseUp', expandPoint, { button: 'left', clickCount: 1 });
+  send('mouseDown', expandPoint, { button: 'left', clickCount: 2 });
+  send('mouseUp', expandPoint, { button: 'left', clickCount: 2 });
   await eventually(() => run("active === canvasSecond && document.querySelector('#content').classList.contains('tab-canvas-expanded')"),
     'Double-click should expand the selected website');
   assert.equal(await run("active.view === secondView && !secondView.classList.contains('canvas-page')"), true);
