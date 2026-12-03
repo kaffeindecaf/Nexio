@@ -2,7 +2,7 @@
 // made by ur local weird furry tech dude — coded by kaffein (fork changes)
 const { contextBridge, ipcRenderer } = require('electron');
 
-const CHANNELS = ['open-tab', 'shortcut', 'download', 'download:clear', 'adblock', 'win-state', 'tor', 'app-closing', 'app:update-available', 'ctx', 'perm-request', 'perm-cancel', 'zoom-wheel', 'pw-save', 'pw-fill', 'pw-cancel', 'toast', 'store-sync', 'slop:reaction', 'google:cleared', 'site-graph:changed', 'guest-gesture', 'threat', 'os-theme', 'error-reporting:changed'];
+const CHANNELS = ['open-tab', 'shortcut', 'download', 'download:clear', 'adblock', 'win-state', 'tor', 'app-closing', 'app:update-state', 'app:update-prepare', 'ctx', 'perm-request', 'perm-cancel', 'zoom-wheel', 'pw-save', 'pw-fill', 'pw-cancel', 'toast', 'store-sync', 'slop:reaction', 'google:cleared', 'site-graph:changed', 'canvas-clips:changed', 'guest-gesture', 'threat', 'os-theme', 'error-reporting:changed'];
 const inv = (ch, ...a) => ipcRenderer.invoke(ch, ...a);
 
 contextBridge.exposeInMainWorld('emi', {
@@ -16,6 +16,14 @@ contextBridge.exposeInMainWorld('emi', {
   notebook: {
     list: () => inv('notebook:list'),
     edit: (action, change) => inv('notebook:edit', action, change)
+  },
+  widgets: {
+    rates: () => inv('widgets:rates')
+  },
+  canvasClips: {
+    list: () => inv('canvas-clips:list'),
+    capture: (id, token) => inv('canvas-clips:capture', id, token),
+    edit: (action, change) => inv('canvas-clips:edit', action, change)
   },
   storeSet: (k, v) => ipcRenderer.send('store:set', k, v),
   win: (a, fade) => ipcRenderer.send('win', a, fade),
@@ -35,7 +43,9 @@ contextBridge.exposeInMainWorld('emi', {
   setErrorReporting: enabled => inv('error-reporting:preference', enabled),
   graphics: () => inv('app:graphics'),
   checkUpdate: () => inv('app:check-update'),
-  downloadUpdate: target => inv('app:download-update', target),
+  updateStatus: () => inv('app:update-status'),
+  downloadUpdate: () => inv('app:download-update'),
+  updatePrepared: (token, snapshot) => inv('app:update-prepared', token, snapshot),
   clearGoogleSession: () => inv('google:clear'),
   privateTabs: open => ipcRenderer.send('private:tabs', open),
   privateReady: () => inv('private:ready'),

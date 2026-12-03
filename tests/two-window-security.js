@@ -1,10 +1,12 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { app, BrowserWindow, dialog, shell } = require('electron');
+const { once } = require('node:events');
+const { app, BrowserWindow, dialog, safeStorage, session, shell } = require('electron');
 const { setTimeout: wait } = require('node:timers/promises');
 const os = require('node:os');
 const path = require('node:path');
+const { createProfileBackups } = require('../lib/profile-backups');
 
 const profile = process.env.EMI_PROFILE && path.resolve(process.env.EMI_PROFILE);
 if (!profile || path.dirname(profile) !== path.resolve(os.tmpdir()) || !path.basename(profile).startsWith('nexio-two-window-')) {
@@ -113,6 +115,76 @@ app.whenReady().then(async () => {
   await eventually(() => inShell(second, () => nxPermQueue.some(p => p.permission === 'notifications')));
   await inShell(second, url => { navigate(active, url); }, origin + '/login');
   await eventually(() => inShell(second, () => !nxPermQueue.some(p => p.permission === 'notifications')));
+
+  await inShell(second, () => active.view.executeJavaScript("localStorage.setItem('regular-account', 'signed-in')"));
+  await inShell(first, () => fixtureGoogle.view.executeJavaScript("localStorage.setItem('google-account', 'signed-in')"));
+  try {
+    dialog.showMessageBox = async window => {
+      assert.equal(window, first);
+      return { response: 1 };
+    };
+    assert.deepEqual(await inShell(first, () => api.clearGoogleSession()), { ok: true });
+  } finally {
+    dialog.showMessageBox = showMessageBox;
+  }
+  await eventually(() => inShell(first, () => !tabs.some(t => t.google) && !S.downloads.some(d => d.googleSession)));
+  assert.equal(await inShell(second, () => active.view.executeJavaScript("localStorage.getItem('regular-account')")), 'signed-in');
+  await inShell(first, url => { window.fixtureGoogle = createTab(url, { google: true }); }, origin + '/login');
+  await eventually(() => inShell(first, () => fixtureGoogle.ready && !fixtureGoogle.loading));
+  assert.deepEqual(await inShell(first, () => fixtureGoogle.view.executeJavaScript(
+    "[localStorage.getItem('google-account'), document.cookie]")), [null, '']);
+
+  const privateUrl = origin + '/article?private-isolation-marker';
+  const privateTitle = 'Private isolation fixture title';
+  await inShell(first, () => api.newWindow({ incognito: true }));
+  const privateWindow = await eventually(() => BrowserWindow.getAllWindows().find(window =>
+    window !== first && window !== second && window.webContents.getURL().endsWith('/src/index.html')));
+  await eventually(() => inShell(privateWindow, () => typeof S !== 'undefined' && S.win?.incognito && !!active));
+  await inShell(privateWindow, url => {
+    runShortcut('ctrl+t');
+    navigate(active, url);
+  }, privateUrl);
+  await eventually(() => inShell(privateWindow, url => active.ready && !active.loading && active.view.getURL() === url, privateUrl));
+  assert.equal(await inShell(privateWindow, () => active.view.getAttribute('partition')), 'emi-incognito');
+  assert.equal(await inShell(privateWindow, () => api.googleOpen('signin')), false);
+  await inShell(privateWindow, title => active.view.executeJavaScript(
+    `document.title = ${JSON.stringify(title)}; localStorage.setItem('private-account', 'signed-in'); document.cookie = 'private_account=signed-in'`), privateTitle);
+  await eventually(() => inShell(privateWindow, title => active.title === title, privateTitle));
+  assert.equal(await inShell(second, () => active.view.executeJavaScript("localStorage.getItem('private-account')")), null);
+  const privateSession = session.fromPartition('emi-incognito');
+  let pendingDownload;
+  privateSession.once('will-download', (_event, item) => {
+    item.pause();
+    pendingDownload = item;
+  });
+  await inShell(privateWindow, url => { active.view.downloadURL(url); }, origin + '/file?private-isolation-marker');
+  await eventually(() => pendingDownload?.isPaused());
+  assert.equal(await inShell(privateWindow, url => {
+    closeTab(active, { immediate: true });
+    return S.closed.some(tab => tab.url === url);
+  }, privateUrl), false);
+
+  const backup = await inShell(first, () => api.backupNow());
+  assert.ok(backup.file, backup.error);
+  const backups = createProfileBackups(path.join(profile, 'backups'), safeStorage);
+  for (const data of [await inShell(first, () => api.storeGet()), backups.read(backup.file)]) {
+    const saved = JSON.stringify(data);
+    assert.ok(!saved.includes(privateUrl) && !saved.includes(privateTitle), 'Private tab metadata was saved to the profile');
+  }
+
+  await inShell(privateWindow, () => api.win('close'));
+  await eventually(() => privateWindow.isDestroyed());
+  assert.equal(pendingDownload.isPaused(), true);
+  const privateCookies = { url: privateUrl, name: 'private_account' };
+  assert.equal((await privateSession.cookies.get(privateCookies)).length, 1, 'Closing a private window kept the pending download session');
+  const downloadDone = once(pendingDownload, 'done');
+  pendingDownload.cancel();
+  const [, downloadState] = await downloadDone;
+  assert.equal(downloadState, 'cancelled');
+  await inShell(first, url => { window.fixturePrivate = createTab(url, { incognito: true }); }, privateUrl);
+  await eventually(() => inShell(first, () => fixturePrivate.ready && !fixturePrivate.loading));
+  assert.equal(await inShell(first, () => fixturePrivate.view.executeJavaScript("localStorage.getItem('private-account')")), null);
+  assert.deepEqual(await privateSession.cookies.get(privateCookies), []);
 
   console.log('TWO-WINDOW-SECURITY-PASS');
   app.exit(0);

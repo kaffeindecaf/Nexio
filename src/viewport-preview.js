@@ -39,7 +39,8 @@ function canPreviewViewport(t) {
 function syncViewportPreview() {
   const content = $('#content');
   const views = $('#views');
-  const preview = canPreviewViewport(active) && !document.body.matches('.split-on, .html-fs') ? active.viewportPreview ?? null : null;
+  const preview = canPreviewViewport(active) && !content.classList.contains('tab-canvas-mode') &&
+    !document.body.matches('.split-on, .html-fs') ? active.viewportPreview ?? null : null;
   if (preview !== shownViewport) {
     shownViewport = preview;
     viewportControls.hidden = !preview;
@@ -63,6 +64,7 @@ function updateViewportControls(preview) {
 }
 
 function toggleViewportPreview() {
+  if ($('#content').classList.contains('tab-canvas-mode')) return toast('Switch to normal view to edit the responsive viewport');
   if (active?.viewportPreview && shownViewport) {
     active.viewportPreview = null;
     syncViewportPreview();

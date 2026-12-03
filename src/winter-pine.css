@@ -27,6 +27,11 @@
   border-color: var(--border);
   border-radius: 6px;
 }
+@media (prefers-reduced-transparency: no-preference) {
+  :is(.th-winter-pine-dark, .th-winter-pine-light):not(.incog-mode) .nt-search {
+    background-color: color-mix(in srgb, var(--panel) 84%, transparent);
+  }
+}
 :is(.th-winter-pine-dark, .th-winter-pine-light):not(.incog-mode) :is(.tile:hover, .nt-jb:hover, .nt-search:focus-within) {
   border-color: var(--accent);
 }

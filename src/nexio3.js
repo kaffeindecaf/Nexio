@@ -27,17 +27,30 @@ function nxLiveKind() {
   if (document.body.classList.contains('th-p5')) return null;
   return 'constellation';
 }
+function nxMountLiveWallpaper(surface, { soft = false } = {}) {
+  if (!surface) return;
+  const kind = dur(1) ? nxLiveKind() : null;
+  let canvas = $('.nt-live', surface);
+  if (canvas && canvas.dataset.scene !== kind) {
+    FX.stopLive(canvas);
+    canvas.remove();
+    canvas = null;
+  }
+  if (!kind) return;
+  if (!canvas) {
+    canvas = document.createElement('canvas');
+    canvas.className = 'nt-live nt-live-' + kind;
+    canvas.dataset.scene = kind;
+    canvas.setAttribute('aria-hidden', 'true');
+    surface.insertBefore(canvas, $('.nt-center', surface));
+  }
+  if (getComputedStyle(canvas).display === 'none') FX.stopLive(canvas);
+  else FX.startLive(canvas, kind, { soft });
+}
 const nxRenderNewTabBase = renderNewTab;
 renderNewTab = function (el) {
   nxRenderNewTabBase(el);
-  const kind = dur(1) ? nxLiveKind() : null;
-  const nt = $('.nt', el);
-  if (!kind || !nt || typeof FX !== 'object') return FX && FX.stopLive();
-  const c = document.createElement('canvas');
-  c.className = 'nt-live nt-live-' + kind;
-  const center = $('.nt-center', nt);
-  nt.insertBefore(c, center);
-  FX.startLive(c, kind);
+  if (!el.closest('.tab-canvas-overview')) nxMountLiveWallpaper($('.nt', el));
 };
 
 /* ------------------------------------------------------------ first-run setup wizard */

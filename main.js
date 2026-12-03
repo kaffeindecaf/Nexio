@@ -9,6 +9,8 @@ const { createVault } = require('./lib/passwords');
 const { createProfileBackups, parseProfile, writeAtomic } = require('./lib/profile-backups');
 const { fetchBounded } = require('./lib/bounded-fetch');
 const { parseUntrustedJson, DEFAULT_LIMITS: SAFE_JSON_LIMITS } = require('./lib/safe-json');
+const { noteLink, readNotebook, editNotebook } = require('./lib/notebook');
+const { clipQuote, readClips, addClip, editClip } = require('./lib/canvas-clips');
 const path = require('path');
 const fs = require('fs');
 const os = require('node:os');
@@ -30,6 +32,7 @@ const { mediaPermissionNames, isOneTimePermission, savedPermissionDecision, migr
 const { proxyEndpoint, setFixedProxy } = require('./lib/proxy-settings');
 const { torAttempts } = require('./lib/tor-bridges');
 const { privateSessionLifetime } = require('./lib/private-session');
+const { clearSession } = require('./lib/session-clear');
 const { createErrorReporting } = require('./lib/error-reporting');
 const { errorReportEndpoint, isCrashReason } = require('./lib/error-report-schema');
 const { watchWindowsCrash } = require('./lib/windows-crash');
@@ -284,6 +287,7 @@ const winInit = new Map(); // webContents id -> what a new window should open
 const shellWins = () => [win, ...extraWins].filter(w => w && !w.isDestroyed());
 const isShell = wc => shellWins().some(w => w.webContents === wc);
 const popupOwners = new WeakMap();
+const pendingClipCaptures = new WeakMap();
 function guestOwner(wc) {
   if (!wc || wc.isDestroyed()) return null;
   const host = wc.getType() === 'webview' ? wc.hostWebContents : popupOwners.get(wc);
@@ -377,7 +381,7 @@ function createWindow() {
     if (!me.isMaximized() && !me.isFullScreen()) store.bounds = me.getBounds();
     saveStore(true);
     // with other windows still open, the primary just closes and the next one takes over
-    if (!allowClose && !SHOT_DIR && !extraWins.size) {
+    if (!allowClose && !updateQuitting && !SHOT_DIR && !extraWins.size) {
       e.preventDefault();
       if (closeRequested) return;
       closeRequested = true;
@@ -408,6 +412,7 @@ function hardenShell(w) {
   w.webContents.on('render-process-gone', releasePrivateTabs);
   w.webContents.on('will-attach-webview', (event, wp, params) => {
     if (!PAGE_PARTITIONS.includes(params.partition) ||
+        (privateShells.has(w.webContents) && params.partition !== PART_INCOG) ||
         (params.partition === PART_INCOG && privateLifetime.blocked)) return event.preventDefault();
     if (params.partition === PART_GOOGLE && (clearingGoogle || !allowedGoogleNavigation(params.src))) return event.preventDefault();
     delete wp.preload;
@@ -435,7 +440,7 @@ function onShellClosed(w) {
 }
 
 /** A new Nexio window, e.g. for a tab dragged out of the tab strip. */
-function createExtraWindow({ urls = [], incognito = false, x, y, width, height } = {}) {
+function createExtraWindow({ urls = [], incognito = false, activeIndex = 0, restoreAfterUpdate = false, x, y, width, height } = {}) {
   const b = (alive() && win.getBounds()) || { width: 1200, height: 800 };
   const w = new BrowserWindow({
     width: width || Math.max(900, Math.round(b.width * .8)), height: height || Math.max(600, Math.round(b.height * .8)),
@@ -450,7 +455,9 @@ function createExtraWindow({ urls = [], incognito = false, x, y, width, height }
   });
   extraWins.add(w);
   if (incognito) privateShells.add(w.webContents);
-  winInit.set(w.webContents.id, { urls: urls.filter(u => typeof u === 'string' && /^(https?:|emi:|file:)/.test(u)).slice(0, 50), incognito: !!incognito });
+  winInit.set(w.webContents.id, {
+    urls: urls.filter(u => typeof u === 'string' && /^(https?:|emi:|file:)/.test(u)).slice(0, restoreAfterUpdate ? 1000 : 50), activeIndex
+  });
   hardenShell(w);
   showShell(w, true);
   w.loadFile(path.join(__dirname, 'src', 'index.html'));
@@ -1310,6 +1317,14 @@ app.on('web-contents-created', (_e, wc) => {
       suggestions: (p.dictionarySuggestions || []).slice(0, 4), pageURL: wc.getURL(), incognito: incog(), google: isGoogleTab(wc),
       canBack: wc.navigationHistory.canGoBack(), canFwd: wc.navigationHistory.canGoForward()
     };
+    const quote = !p.isEditable && wc.getType() === 'webview' && wc.session === session.fromPartition(PART_MAIN)
+      ? clipQuote(p.selectionText) : '';
+    pendingClipCaptures.delete(wc);
+    if (quote && noteLink(menu.pageURL)) {
+      const token = crypto.randomUUID();
+      pendingClipCaptures.set(wc, { token, quote, url: menu.pageURL, title: wc.getTitle(), expires: Date.now() + 120_000 });
+      menu.clipToken = token;
+    }
     const show = () => sendTo(ownerOf(wc), 'ctx', menu);
     const press = gesturePresses.get(wc);
     // Linux can request the menu before mouse-up.
@@ -1318,6 +1333,7 @@ app.on('web-contents-created', (_e, wc) => {
   });
   wc.on('blur', () => clearGesturePress(wc));
   wc.on('did-start-navigation', details => {
+    if (details.isMainFrame) pendingClipCaptures.delete(wc);
     if (!details.isMainFrame) return;
     clearGesturePress(wc);
     cancelPermissions(wc);
@@ -1363,7 +1379,7 @@ const handle = (ch, fn) => ipcMain.handle(ch, (e, ...a) => { if (!trusted(e)) th
 
 handle('google:open', (e, action) => {
   const url = GOOGLE_PAGES.get(action);
-  if (!url || clearingGoogle) return false;
+  if (!url || clearingGoogle || privateShells.has(e.sender)) return false;
   e.sender.send('open-tab', { url, google: true });
   return true;
 });
@@ -1372,7 +1388,6 @@ async function clearGoogleSession() {
   clearingGoogle = true;
   try {
     const google = session.fromPartition(PART_GOOGLE);
-    const pages = webContents.getAllWebContents().filter(wc => !wc.isDestroyed() && wc.session === google);
     for (const id of googleDownloadIds) downloads.delete(id);
     googleDownloadIds.clear();
     for (const item of googleDownloads) {
@@ -1380,19 +1395,10 @@ async function clearGoogleSession() {
       item.cancel();
     }
     for (const [id, pending] of pendingPerms) if (isGoogleTab(pending.wc)) finishPermission(id, false, true);
-    await Promise.all(pages.map(wc => {
-      if (wc.isDestroyed()) return;
-      return new Promise(resolve => {
-        wc.once('destroyed', resolve);
-        wc.close({ waitForBeforeUnload: false });
-      });
-    }));
-    send('google:cleared');
-    await google.closeAllConnections();
-    await google.clearData();
-    await google.clearAuthCache();
+    await clearSession(google, () => webContents.getAllWebContents());
     await google.cookies.flushStore();
   } finally {
+    send('google:cleared');
     clearingGoogle = false;
   }
 }
@@ -1587,12 +1593,17 @@ handle('net:suggest', async (_e, q, incognito) => {
 });
 
 handle('store:get', () => {
-  const { perms, googleAccount, extensions, bounds, maximized, siteGraph, notebook, ...rest } = store;
+  const { perms, googleAccount, extensions, bounds, maximized, siteGraph, notebook, canvasClips, updateRestart, ...rest } = store;
   return rest;
 });
 
-const { readNotebook, editNotebook } = require('./lib/notebook');
 const privateShells = new WeakSet();
+const { createExchangeRatesFeed } = require('./lib/widget-feeds');
+const exchangeRates = createExchangeRatesFeed((url, init) => session.fromPartition(PART_MAIN).fetch(url, init));
+handle('widgets:rates', e => {
+  if (privateShells.has(e.sender) || proxyBlocked) return { error: 'Exchange rates are unavailable in this session.' };
+  return exchangeRates();
+});
 let liveNotebook;
 function notebookState() {
   if (!liveNotebook || store.notebook !== liveNotebook) store.notebook = liveNotebook = readNotebook(store.notebook);
@@ -1604,6 +1615,38 @@ handle('notebook:edit', (e, action, change) => {
   const result = editNotebook(notebookState(), action, change);
   if (result.ok) saveStore();
   return result;
+});
+
+handle('canvas-clips:list', e => privateShells.has(e.sender) ? null : readClips(store.canvasClips));
+function saveClips(clips, result) {
+  const previous = store.canvasClips;
+  store.canvasClips = clips;
+  if (!saveStore(true)) {
+    store.canvasClips = previous;
+    if (previous === undefined) delete store.canvasClips;
+    return { error: 'Could not save your clips.' };
+  }
+  send('canvas-clips:changed');
+  return result;
+}
+handle('canvas-clips:capture', (e, id, token) => {
+  if (!profileWritable || privateShells.has(e.sender)) return { error: 'Canvas Clips is unavailable here.' };
+  const guest = ownedGuest(e.sender, id);
+  const capture = guest && pendingClipCaptures.get(guest);
+  if (!capture || capture.token !== token || capture.expires < Date.now() || capture.url !== guest.getURL() ||
+      guest.session !== session.fromPartition(PART_MAIN)) return { error: 'Select the passage again to save it.' };
+  const clips = readClips(store.canvasClips);
+  const result = addClip(clips, capture);
+  if (result.error) return result;
+  const saved = result.duplicate ? result : saveClips(clips, result);
+  if (!saved.error) pendingClipCaptures.delete(guest);
+  return saved;
+});
+handle('canvas-clips:edit', (e, action, change) => {
+  if (!profileWritable || privateShells.has(e.sender)) return { error: 'Canvas Clips is unavailable here.' };
+  const clips = readClips(store.canvasClips);
+  const result = editClip(clips, action, change);
+  return result.ok ? saveClips(clips, result) : result;
 });
 
 const { newGraph, newContext, recordVisit, recordSplit, graphView, editGraph } = require('./lib/site-graph');
@@ -1660,7 +1703,7 @@ handle('site-graph:edit', (_e, boardId, action, option, options) => {
 on('store:set', (e, key, value) => {
   if (!profileWritable || !STORE_KEYS.has(key)) return;
   if (key === 'settings' && (!value || typeof value !== 'object' || Array.isArray(value))) return;
-  if ((key === 'session' || key === 'pinned') && !(alive() && e.sender === win.webContents)) return; // the primary window owns these
+  if ((key === 'session' || key === 'pinned') && (!alive() || e.sender !== win.webContents || privateShells.has(e.sender))) return;
   const previousSettings = key === 'settings' ? settings() : null;
   store[key] = value; saveStore();
   if (previousSettings) initProtection(previousSettings);
@@ -1673,7 +1716,11 @@ on('store:set', (e, key, value) => {
 
 // tab tear-off: open pages in a brand new window (at the mouse, when dragged out)
 handle('win:new', (_e, opts = {}) => { createExtraWindow({ urls: Array.isArray(opts.urls) ? opts.urls : [], incognito: !!opts.incognito, x: opts.x, y: opts.y }); return true; });
-handle('win:init', e => { const d = winInit.get(e.sender.id) || null; winInit.delete(e.sender.id); return { secondary: !(alive() && e.sender === win.webContents), ...(d || {}) }; });
+handle('win:init', e => {
+  const initial = winInit.get(e.sender.id);
+  winInit.delete(e.sender.id);
+  return { ...initial, secondary: !alive() || e.sender !== win.webContents, incognito: privateShells.has(e.sender) };
+});
 handle('win:list', e => shellWins().filter(w => w.webContents !== e.sender).map(w => ({ id: w.webContents.id, title: w.getTitle(), bounds: w.getBounds() })));
 // drop a dragged tab onto another Nexio window
 handle('win:send-tab', (_e, targetId, url, incognito) => { const w = shellWins().find(x => x.webContents.id === targetId); if (!w || typeof url !== 'string') return false; sendTo(w, 'open-tab', { url, incognito: !!incognito }); w.focus(); return true; });
@@ -2221,30 +2268,46 @@ handle('app:graphics', () => {
 });
 const { updatePackages } = require('./lib/release-packages');
 const updateTargets = updatePackages(process.platform, process.arch);
+const { installableUpdateTarget, startWindowsInstaller, installAppImage } = require('./lib/install-update');
+const installTarget = app.isPackaged && !CUSTOM_PROFILE ? installableUpdateTarget(process.platform) : null;
 let availableUpdate;
 let updateCheckInFlight;
 let downloadingUpdate = false;
+let updateQuitting = false;
+let updatePreparation;
+let updateState = { phase: 'idle' };
+
+function updateStatus(phase, detail = {}) {
+  const update = availableUpdate;
+  const target = updateTargets.find(([id]) => update?.assets?.[id])?.[0];
+  updateState = {
+    phase, version: update?.version, prerelease: update?.prerelease, verification: update?.verification, target,
+    install: !!target && target === installTarget && update.verification === 'signature',
+    ...detail
+  };
+  for (const w of shellWins()) sendTo(w, 'app:update-state', updateState);
+  return updateState;
+}
 
 async function checkLatestUpdate() {
-  if (proxyBlocked) return { error: 'Web requests are blocked until the proxy is ready.' };
+  if (proxyBlocked) return updateStatus('error', { message: 'Updates are paused until the proxy is ready.' });
   try {
     const keyFile = path.join(__dirname, 'lib', 'update-public-key.json');
     const trust = app.isPackaged && fs.existsSync(keyFile) ? require(keyFile) : null;
     const { checkForUpdate } = require('./lib/update-check');
     const update = await checkForUpdate(net, session.fromPartition(PART_MAIN), app.getVersion(), trust, updateTargets.map(([target]) => target));
-    availableUpdate = update.assets ? update : null;
-    if (update.upToDate) return update;
-    const packages = updateTargets.filter(([target]) => update.assets?.[target]).map(([target, label]) => ({ target, label }));
-    return { version: update.version, packages, releaseUrl: update.releaseUrl, prerelease: update.prerelease, verification: update.verification };
+    availableUpdate = update.upToDate ? null : update;
+    return updateStatus(update.upToDate ? 'current' : 'available');
   } catch (error) {
-    availableUpdate = null;
-    if (error.code === 'GITHUB_RATE_LIMIT') return { error: 'GitHub rate-limited update checks. Try again later.' };
-    return { error: 'Could not verify the latest release.' };
+    if (error.code === 'GITHUB_RATE_LIMIT') return updateStatus('error', { message: 'GitHub rate-limited update checks. Try again later.' });
+    return updateStatus('error', { message: 'Could not verify the latest release.' });
   }
 }
 
-function requestUpdateCheck() {
+function requestUpdateCheck(manual = false) {
+  if (downloadingUpdate || updateQuitting) return updateState;
   if (!updateCheckInFlight) {
+    if (manual) updateStatus('checking');
     updateCheckInFlight = checkLatestUpdate().finally(() => { updateCheckInFlight = null; });
   }
   return updateCheckInFlight;
@@ -2255,35 +2318,118 @@ async function notifyStartupUpdate() {
   const pendingProxy = proxyQueue;
   await pendingProxy;
   if (pendingProxy !== proxyQueue || !alive() || proxyBlocked) return;
-  const update = await requestUpdateCheck();
-  if (update.releaseUrl && !proxyBlocked) sendTo(win, 'app:update-available', update);
+  await requestUpdateCheck();
 }
 
-handle('app:check-update', requestUpdateCheck);
-handle('app:download-update', async (e, target) => {
+handle('app:update-status', () => updateState);
+handle('app:check-update', () => requestUpdateCheck(true));
+handle('app:update-prepared', (e, token, snapshot) => {
+  const preparation = updatePreparation;
+  if (!preparation || token !== preparation.token || !preparation.waiting.delete(e.sender.id)) return false;
+  if (!snapshot?.saved) { preparation.finish(false); return false; }
+  const urls = Array.isArray(snapshot.urls)
+    ? snapshot.urls.filter(u => typeof u === 'string' && u.length <= 8192 && /^(https?:|emi:|file:)/.test(u)).slice(0, 1000)
+    : [];
+  const index = Number.isInteger(snapshot.activeIndex) ? snapshot.activeIndex : 0;
+  preparation.snapshots.set(e.sender.id, { urls, activeIndex: Math.max(0, Math.min(index, urls.length - 1)) });
+  if (!preparation.waiting.size) preparation.finish(true);
+  return true;
+});
+
+async function saveBeforeUpdate(version) {
+  const windows = shellWins().filter(w => !privateShells.has(w.webContents));
+  const ids = windows.map(w => w.webContents.id);
+  if (!ids.length) return false;
+  const token = crypto.randomUUID();
+  const snapshots = new Map();
+  const saved = await new Promise(resolve => {
+    const timer = setTimeout(() => finish(false), 8000);
+    function finish(ok) { clearTimeout(timer); updatePreparation = null; resolve(ok); }
+    updatePreparation = { token, snapshots, waiting: new Set(ids), finish };
+    for (const w of windows) sendTo(w, 'app:update-prepare', token);
+  });
+  if (!saved || !alive() || shellWins().filter(w => !privateShells.has(w.webContents)).some(w => !snapshots.has(w.webContents.id))) return false;
+  const ses = session.fromPartition(PART_MAIN);
+  ses.flushStorageData();
+  await ses.cookies.flushStore();
+  const primary = snapshots.get(win.webContents.id);
+  if (!primary) return false;
+  store.session = primary.urls;
+  store.updateRestart = { version, primary, extra: ids.filter(id => id !== win.webContents.id).map(id => snapshots.get(id)) };
+  if (saveStore(true)) return true;
+  delete store.updateRestart;
+  return false;
+}
+
+handle('app:download-update', async e => {
   const update = availableUpdate;
-  if (!updateTargets.some(([id]) => id === target) || !update?.assets[target]) return { error: 'Check for updates again first.' };
-  if (downloadingUpdate) return { error: 'An update download is already in progress.' };
-  if (proxyBlocked) return { error: 'Web requests are blocked until the proxy is ready.' };
+  const { target, install } = updateState;
+  if (downloadingUpdate || updateCheckInFlight || updateQuitting) return updateState;
+  if (!target || !update?.assets?.[target]) return updateStatus('error', { message: 'No verified download is available.' });
+  if (proxyBlocked) return updateStatus('error', { message: 'Updates are paused until the proxy is ready.' });
+  const downloadsActive = () => [...downloads.values()].some(record => !record.data?.done);
+  if (install && downloadsActive()) return updateStatus('error', { message: 'Finish your active downloads before restarting Nexio.' });
   downloadingUpdate = true;
+  let directory, file, handedOff = false;
   try {
-    const owner = BrowserWindow.fromWebContents(e.sender);
-    const name = update.assets[target].name;
-    const result = await dialog.showSaveDialog(owner, {
-      title: 'Save Nexio update',
-      defaultPath: path.join(app.getPath('downloads'), name),
-      filters: [{ name: 'Nexio update package', extensions: [path.extname(name).slice(1)] }]
-    });
-    if (result.canceled || !result.filePath || !trusted(e) || availableUpdate !== update) return { canceled: true };
-    if (proxyBlocked) return { error: 'Web requests are blocked until the proxy is ready.' };
+    const asset = update.assets[target];
+    let image;
+    if (install) {
+      if (target === 'linux-appimage-x64') image = await fs.promises.realpath(process.env.APPIMAGE);
+      directory = await fs.promises.mkdtemp(path.join(image ? path.dirname(image) : app.getPath('temp'), 'nexio-install-'));
+      file = path.join(directory, asset.name);
+    } else {
+      const owner = BrowserWindow.fromWebContents(e.sender);
+      updateStatus('choosing');
+      const result = await dialog.showSaveDialog(owner, {
+        title: 'Save Nexio update',
+        defaultPath: path.join(app.getPath('downloads'), asset.name),
+        filters: [{ name: 'Nexio update package', extensions: [path.extname(asset.name).slice(1)] }]
+      });
+      if (result.canceled || !result.filePath || !trusted(e)) return updateStatus('available');
+      file = result.filePath;
+    }
+    if (proxyBlocked) return updateStatus('error', { message: 'Updates are paused until the proxy is ready.' });
+    let progress = 0;
+    updateStatus('downloading', { progress });
     const { downloadUpdate } = require('./lib/update-check');
-    await downloadUpdate(net, session.fromPartition(PART_MAIN), update, target, result.filePath);
-    return { saved: true };
+    await downloadUpdate(net, session.fromPartition(PART_MAIN), update, target, file, (bytes, total) => {
+      const percent = Math.floor(bytes / total * 100);
+      if (percent >= progress + 2 || (percent === 100 && progress < 100)) updateStatus('downloading', { progress: progress = percent });
+    });
+    if (!install) return updateStatus('saved');
+    updateStatus('saving');
+    if (downloadsActive()) return updateStatus('error', { message: 'Finish your active downloads before restarting Nexio.' });
+    if (!await saveBeforeUpdate(update.version)) {
+      return updateStatus('error', { message: 'Nexio could not save your session. Check any open notes and try again.' });
+    }
+    if (downloadsActive()) {
+      delete store.updateRestart;
+      saveStore(true);
+      return updateStatus('error', { message: 'Finish your active downloads before restarting Nexio.' });
+    }
+    if (target === 'windows-nsis-x64') {
+      await startWindowsInstaller(file, asset.sha256, process.execPath);
+      handedOff = true;
+    } else {
+      await installAppImage(file, image);
+      app.relaunch({ execPath: image, args: [] });
+    }
+    updateQuitting = true;
+    updateStatus('restarting');
+    setImmediate(() => app.quit());
+    return updateState;
   } catch (error) {
-    if (error.code === 'EEXIST') return { error: 'That file already exists. Choose a different name.' };
-    return { error: 'Could not download and verify the update. Choose a local folder and try again.' };
+    if (install && store.updateRestart) { delete store.updateRestart; saveStore(true); }
+    log('Update failed', error.code || error.name);
+    return updateStatus('error', { message: error.code === 'EEXIST' ? 'That file already exists. Choose a different name.' :
+      'Could not complete the update. Try again.' });
   } finally {
     downloadingUpdate = false;
+    if (directory && !handedOff) {
+      if (file) await fs.promises.unlink(file).catch(() => {});
+      await fs.promises.rmdir(directory).catch(() => {});
+    }
   }
 });
 
@@ -2497,11 +2643,26 @@ if (!gotLock) {
     setupSession(session.fromPartition(PART_GOOGLE), { privateSession: true, google: true });
     session.defaultSession.webRequest.onBeforeRequest({ urls: ['*://*/*'] }, (_details, cb) => cb({ cancel: proxyBlocked }));
     createWindow();
+    const restarted = store.updateRestart;
+    if (restarted?.primary && Array.isArray(restarted.primary.urls)) {
+      delete store.updateRestart;
+      winInit.set(win.webContents.id, { ...restarted.primary, restoreAfterUpdate: true });
+      for (const snapshot of Array.isArray(restarted.extra) ? restarted.extra : []) {
+        if (Array.isArray(snapshot?.urls)) createExtraWindow({ ...snapshot, restoreAfterUpdate: true });
+      }
+      updateStatus(app.getVersion() === restarted.version ? 'installed' : 'error', {
+        version: restarted.version,
+        message: app.getVersion() === restarted.version ? `Nexio updated to ${app.getVersion()}.` :
+          'The update did not install. Your session was restored.'
+      });
+      saveStore(true);
+    }
     errorReporting.refreshPreference();
     if (!DEV_PROFILE) {
       win.webContents.once('did-finish-load', () => {
         setTimeout(() => { void notifyStartupUpdate(); }, 2500).unref();
       });
+      setInterval(() => { void notifyStartupUpdate(); }, 60 * 60 * 1000).unref();
     }
     // after the window: the cache loads asynchronously and a list refresh parses on a worker thread
     initProtection();

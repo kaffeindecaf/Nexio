@@ -39,6 +39,7 @@ async function checkTabs(lazyRestore, fixtureUrl, tabCount, pinnedUrls, launched
   await pause(1500);
   const metrics = await emi.metrics([]);
   const workingSetMiB = Math.round(metrics.procs.reduce((sum, process) => sum + process.mem, 0) / 1024);
+  let backgroundGuestsAtLimit;
 
   if (lazyRestore) {
     const original = active;
@@ -76,13 +77,25 @@ async function checkTabs(lazyRestore, fixtureUrl, tabCount, pinnedUrls, launched
     activate(original);
     await waitFor(() => original.ready && !original.loading, 'A slept web tab should reload when selected');
 
+    S.settings.memorySaver = tabs.filter(t => t.view && !t.internal).length;
+    const queued = Array.from({ length: 10 }, (_, i) =>
+      createTab(fixtureUrl + '/queued/' + i, { background: true }));
+    backgroundGuestsAtLimit = queued.filter(t => t.view).length;
+    check(backgroundGuestsAtLimit === 0 && queued.every(t => t.sleeping), 'Memory saver should defer new background guests at the limit');
+    activate(queued[0]);
+    await waitFor(() => queued[0].ready && !queued[0].loading, 'Selecting a deferred background tab should load it');
+    check(queued.slice(1).every(t => !t.view), 'Selecting a deferred background tab should only wake that tab');
+    S.settings.memorySaver = 0;
+    queued.forEach(t => closeTab(t, { immediate: true }));
+    activate(original);
+
     const fetchAd = () => original.view.executeJavaScript(`fetch('/ad-fixture').then(r => r.ok, () => false)`);
     check(await fetchAd(), 'The disabled ad blocker should allow the request');
     S.settings.adblock = true;
     saveSettings();
     await waitFor(async () => !(await fetchAd()), 'Enabling the ad blocker should load the cached rules');
   }
-  return { awakeAtRestore, firstTabReadyMs, launchToFirstTabMs, workingSetMiB };
+  return { awakeAtRestore, firstTabReadyMs, launchToFirstTabMs, workingSetMiB, backgroundGuestsAtLimit };
 }
 
 async function runElectron(root, session, fixtureUrl, lazyRestore) {

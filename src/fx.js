@@ -236,8 +236,12 @@ const FX = (() => {
     }
     return now >= calmAt;
   }
-  function stopLive() { if (live) { cancelAnimationFrame(live.raf); live.ro.disconnect(); live.events.abort(); live = null; } }
-  function startLive(canvas, kind) {
+  function stopLive(canvas) {
+    if (!live || (canvas && live.canvas !== canvas)) return;
+    cancelAnimationFrame(live.raf); live.ro.disconnect(); live.events.abort(); live = null;
+  }
+  function startLive(canvas, kind, { soft = false } = {}) {
+    if (live?.canvas === canvas && live.kind === kind && live.soft === soft) return;
     stopLive();
     if (!SCENES[kind]) return;
     const state = {}, mouse = { x: 0, y: 0, on: false };
@@ -256,10 +260,12 @@ const FX = (() => {
     ro.observe(canvas);
     // Quality steps: 30 fps at 1x, then half resolution (soft backgrounds barely change), then 15 fps.
     const STEPS = [{ dpr: 1, gap: 32 }, { dpr: .5, gap: 32 }, { dpr: .5, gap: 64 }];
-    let last = 0, drawn = false, step = 0, slow = 0, seen = 0;
+    let last = 0, drawn = false, step = soft ? 1 : 0, slow = 0, seen = 0;
+    const effect = { canvas, kind, soft, raf: 0, ro, events };
     const frame = t => {
-      if (!canvas.isConnected) return stopLive();
-      live.raf = requestAnimationFrame(frame);
+      if (live !== effect) return;
+      if (!canvas.isConnected) return stopLive(canvas);
+      effect.raf = requestAnimationFrame(frame);
       const q = STEPS[step];
       if (document.hidden || document.body.classList.contains('idle') || t - last < q.gap) return;
       // first frame right away so the page isn't empty, then hold still until startup has settled
@@ -275,7 +281,8 @@ const FX = (() => {
       if (performance.now() - t0 > 8 || late) slow++;
       if (++seen >= 60) { if (slow > 20 && step < STEPS.length - 1) { step++; for (const k in state) delete state[k]; } seen = slow = 0; }
     };
-    live = { raf: requestAnimationFrame(frame), ro, events };
+    live = effect;
+    effect.raf = requestAnimationFrame(frame);
   }
 
   /* ---------------------------------------------------------------- logo-shaped particle targets */

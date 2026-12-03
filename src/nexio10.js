@@ -68,7 +68,10 @@ createView = function (t, url) {
   nxCreateView10(t, url);
   const v = t.view;
   if (!v) return;
-  v.addEventListener('did-navigate', () => { t.devOutline = null; t.devGrid = null; t.devEdit = false; t.devHello = false; });
+  v.addEventListener('did-navigate', () => {
+    t.devDocument = (t.devDocument || 0) + 1;
+    t.devOutline = null; t.devGrid = null; t.devEdit = false; t.devHello = false;
+  });
   v.addEventListener('dom-ready', () => { if (S.settings.jsonViewer !== false && !t.google) nxJsonView(t); });
 };
 
@@ -94,7 +97,15 @@ async function nxPageStats(t) {
     const res = performance.getEntriesByType('resource');
     const has = s => { try { return !!document.querySelector(s); } catch { return false; } };
     const fw = [];
-    const reactish = () => { for (const el of [...document.querySelectorAll('body, body > *, body > * > *')].slice(0, 80)) if (Object.keys(el).some(k => k.startsWith('__react'))) return true; return false; };
+    const reactish = () => {
+      const sample = [document.body];
+      for (let i = 0; i < sample.length && sample[i]; i++) {
+        const el = sample[i];
+        if (Object.keys(el).some(k => k.startsWith('__react'))) return true;
+        for (let child = el.firstElementChild; child && sample.length < 80; child = child.nextElementSibling) sample.push(child);
+      }
+      return false;
+    };
     if (window.__NEXT_DATA__ || has('#__next') || has('script[src*="/_next/"]')) fw.push('Next.js');
     if (has('[data-reactroot]') || reactish()) fw.push('React');
     if (window.__NUXT__ || has('#__nuxt')) fw.push('Nuxt');
@@ -122,8 +133,7 @@ async function nxPageStats(t) {
       heap: performance.memory ? performance.memory.usedJSHeapSize : null,
       proto: nav ? nav.nextHopProtocol : '',
       status: nav ? nav.responseStatus || 0 : 0,
-      fw: [...new Set(fw)],
-      ua: navigator.userAgent
+      fw: [...new Set(fw)]
     };
   })()`, false);
 }
@@ -145,7 +155,7 @@ const nxFace = (cell, title) => cell == null
   ? `<span class="dk-face idle" title="${esc(title)}"></span>`
   : `<span class="dk-face" title="${esc(title)}" style="background-position:${cell % 3 * 50}% ${Math.floor(cell / 3) * 100}%"></span>`;
 
-async function nxDevKit(anchor) {
+function nxDevKit(anchor) {
   if (openPop && openPop.el.classList.contains('devkit')) return closePop();
   const t = active;
   const web = t && !t.internal && t.view && t.ready && /^(https?|file):/.test(t.url || '');
@@ -164,27 +174,34 @@ async function nxDevKit(anchor) {
   const vp = t.devVp ? t.devVp.key : 'full';
   const ports = NX_VIEWPORTS.filter(p => p[0] !== 'slop' || s.devSlopUnlocked || vp === 'slop');
   const agents = NX_AGENTS.filter(a => !a[2] || s.devSlopUnlocked || t.devUA === a[0]);
-  const el = popover(anchor, `<div class="dk-head">${nxFace(null, 'sniffing…')}<div class="dk-title"><b>Dev kit</b><small>${esc(hostOf(t.url) || t.url)}<span class="dk-meta"></span></small></div>
-      <button class="icon-btn" data-dk="inspect" title="Inspect (F12)">${icon('code')}</button></div>
-    <div class="dk-stats"><span class="dk-wait">Measuring…</span></div>
-    <div class="dk-fw"></div>
-    <div class="dk-sec">
+  const el = popover(anchor, `<div class="dk-head">${nxFace(null, 'Click three times to unlock Slop’s tools')}<div class="dk-title"><b>Dev kit</b><small>${esc(hostOf(t.url) || t.url)}<span class="dk-meta"></span></small></div>
+      <button class="icon-btn" data-dk="inspect" aria-label="Inspect page" title="Inspect (F12)">${icon('code')}</button></div>
+    <div class="dk-actions">
+      <button class="btn sm" data-dk="measure">${icon('cpu')}Measure page</button>
+      <button class="btn sm" data-dk="report" hidden>${icon('copy')}Copy report</button>
+    </div>
+    <div class="dk-measurement" role="status" hidden><div class="dk-stats"></div><div class="dk-fw"></div></div>
+    <details class="dk-sec">
+      <summary>Layout and emulation</summary>
       <label class="dk-row"><span>${icon('outline')}Outline every element</span><span class="switch"><input type="checkbox" data-dk="outline" ${t.devOutline ? 'checked' : ''}><b></b></span></label>
       <label class="dk-row"><span>${icon('edit')}Edit text on the page</span><span class="switch"><input type="checkbox" data-dk="edit" ${t.devEdit ? 'checked' : ''}><b></b></span></label>
       <label class="dk-row"><span>${icon('grid')}Show a layout grid</span><span class="switch"><input type="checkbox" data-dk="grid" ${t.devGrid ? 'checked' : ''}><b></b></span></label>
-    </div>
-    <div class="dk-sec">
       <div class="dk-label">${icon('devices')}Viewport width</div>
       <div class="dk-ports">${ports.map(([k, l]) => `<button class="${vp === k ? 'on' : ''}" data-vp="${k}">${l}</button>`).join('')}</div>
       <div class="dk-label">${icon('globe')}User agent</div>
       <select class="inp dk-ua">${agents.map(([ua, l]) => `<option value="${esc(ua)}" ${(t.devUA || '') === ua ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
-    </div>
+    </details>
+    <details class="dk-sec">
+      <summary>Page actions</summary>
+      <div class="dk-actions">
+        <button class="btn sm" data-dk="source">${icon('file')}Source</button>
+        <button class="btn sm" data-dk="curl">${icon('copy')}Copy as cURL</button>
+        <button class="btn sm" data-dk="pick">${icon('pipette')}Pick a colour</button>
+        <button class="btn sm" data-dk="storage">${icon('trash')}Clear storage</button>
+        <button class="btn sm" data-dk="hard" title="Reload without cache (Ctrl+Shift+R)">${icon('reload')}Hard reload</button>
+      </div>
+    </details>
     <div class="dk-foot">
-      <button class="btn sm" data-dk="source">${icon('file')}Source</button>
-      <button class="btn sm" data-dk="curl">${icon('copy')}Copy as cURL</button>
-      <button class="btn sm" data-dk="pick">${icon('pipette')}Pick a colour</button>
-      <button class="btn sm" data-dk="storage">${icon('trash')}Clear storage</button>
-      <button class="btn sm" data-dk="hard" title="Reload without cache (Ctrl+Shift+R)">${icon('reload')}Hard reload</button>
       <button class="btn sm" data-dk="json">${icon('braces')}JSON scratchpad</button>
       <button class="btn sm" data-dk="compare">${icon('braces')}Compare JSON</button>
     </div>`, { cls: 'devkit' });
@@ -218,6 +235,7 @@ async function nxDevKit(anchor) {
     $$('[data-vp]', el).forEach(x => x.classList.toggle('on', x === b));
   });
   $('.dk-ua', el).onchange = e => nxSetAgent(t, e.target.value);
+  nxBindPageMeasurement(el, t);
 
   // three pokes on slop's face unlock his viewport and user agent
   let pokes = 0;
@@ -230,17 +248,53 @@ async function nxDevKit(anchor) {
     toast('slop unlocked a cat-sized viewport and his own user agent');
     closePop(); setTimeout(() => nxDevKit(anchor), dur(160) + 20);
   });
+}
 
-  const st = await nxPageStats(t).catch(() => null);
-  if (!el.isConnected) return;
-  const [cell, line] = nxSlopVerdict(st);
-  $('.dk-face', el).outerHTML = nxFace(cell, line);
-  if (!st) { $('.dk-stats', el).innerHTML = '<span class="dk-wait">This page doesn’t allow scripts from the browser.</span>'; return; }
-  $('.dk-meta', el).textContent = [st.status ? 'HTTP ' + st.status : '', st.proto].filter(Boolean).map(x => ' · ' + x).join('');
-  const cells = [['TTFB', nxMs(st.ttfb)], ['DOM ready', nxMs(st.dcl)], ['Load', nxMs(st.load)], ['Requests', st.requests.toLocaleString()], ['Transferred', nxBytes(st.bytes)], ['DOM nodes', st.nodes.toLocaleString()]];
-  if (st.heap) cells.push(['JS heap', nxBytes(st.heap)]);
-  $('.dk-stats', el).innerHTML = cells.map(([k, v]) => `<div><small>${k}</small><b>${esc(v)}</b></div>`).join('');
-  $('.dk-fw', el).innerHTML = st.fw.length ? `<small>Built with</small>${st.fw.map(f => `<span>${esc(f)}</span>`).join('')}` : '<small>No framework spotted. hand-written HTML, respect.</small>';
+function nxBindPageMeasurement(el, tab) {
+  const view = tab.view;
+  const url = tab.url;
+  const documentId = tab.devDocument;
+  const current = () => openPop?.el === el && active === tab && tab.view === view &&
+    tab.url === url && tab.devDocument === documentId;
+  const measure = $('[data-dk=measure]', el);
+  const copy = $('[data-dk=report]', el);
+  const stats = $('.dk-stats', el);
+  const frameworks = $('.dk-fw', el);
+  const meta = $('.dk-meta', el);
+  const message = text => { stats.innerHTML = `<span class="dk-wait">${esc(text)}</span>`; };
+  let report = null;
+  measure.onclick = async () => {
+    $('.dk-measurement', el).hidden = false;
+    report = null;
+    copy.hidden = true;
+    frameworks.replaceChildren();
+    meta.textContent = '';
+    if (!current()) return message('Reopen Dev Kit to measure the current page.');
+    measure.disabled = true;
+    message('Measuring…');
+    const st = await nxPageStats(tab).catch(() => null);
+    measure.disabled = false;
+    if (!current()) return message('Reopen Dev Kit to measure the current page.');
+    const [cell, line] = nxSlopVerdict(st);
+    $('.dk-face', el).outerHTML = nxFace(cell, line);
+    if (!st) return message('Page measurements are unavailable.');
+    meta.textContent = [st.status ? 'HTTP ' + st.status : '', st.proto].filter(Boolean).map(x => ' · ' + x).join('');
+    const cells = [['TTFB', nxMs(st.ttfb)], ['DOM ready', nxMs(st.dcl)], ['Load', nxMs(st.load)], ['Requests', st.requests.toLocaleString()], ['Transferred', nxBytes(st.bytes)], ['DOM nodes', st.nodes.toLocaleString()]];
+    if (st.heap) cells.push(['JS heap', nxBytes(st.heap)]);
+    stats.innerHTML = cells.map(([key, value]) => `<div><small>${key}</small><b>${esc(value)}</b></div>`).join('');
+    frameworks.innerHTML = st.fw.length ? `<small>Built with</small>${st.fw.map(f => `<span>${esc(f)}</span>`).join('')}` : '';
+    const { ttfb, dcl, load, requests, bytes, nodes, heap, proto, status } = st;
+    report = { ttfbMs: ttfb, domReadyMs: dcl, loadMs: load, requests, transferredBytes: bytes,
+      domNodes: nodes, jsHeapBytes: heap, protocol: proto, httpStatus: status || null };
+    copy.hidden = false;
+  };
+  copy.onclick = async () => {
+    if (!report || !current()) return toast('Reopen Dev Kit to measure the current page.');
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(report, null, 2));
+      toast('Page measurements copied');
+    } catch { toast('Could not copy page measurements', 'err'); }
+  };
 }
 
 function nxDevOutline(t, on) {
@@ -283,7 +337,7 @@ function nxApplyViewport() {
   const views = $('#views');
   if (!views) return;
   const t = active;
-  const vp = t && !t.internal && t.view && t.devVp;
+  const vp = t && !t.internal && t.view && t.devVp && !$('#content').classList.contains('tab-canvas-mode');
   $$('#views webview.rsp').forEach(v => { if (!vp || v !== t.view) { v.classList.remove('rsp'); v.style.removeProperty('--rw'); v.style.removeProperty('--rh'); } });
   views.classList.toggle('rsp-on', !!vp);
   let bar = $('#rsp-bar');

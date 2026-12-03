@@ -75,6 +75,7 @@ let nxSplit = null;
 function nxSplitWith(other) {
   const a = active;
   if (!a || !other || a === other) return;
+  if ($('#content').classList.contains('tab-canvas-mode')) return toast('Switch to normal view to use split view');
   if (a.internal || other.internal) return toast('Split view works with web pages');
   if (a.sleeping) wakeTab(a);
   if (other.sleeping) wakeTab(other);
@@ -87,7 +88,8 @@ function nxEndSplit() { nxSplit = null; nxLayoutSplit(); }
 function nxLayoutSplit() {
   const sp = nxSplit, views = $('#views');
   $$('#views webview').forEach(v => v.classList.remove('split-l', 'split-r', 'split-focus'));
-  const on = !!(sp && (active === sp.a || active === sp.b) && sp.a.view && sp.b.view && !sp.a.closing && !sp.b.closing);
+  const on = !!(sp && !$('#content').classList.contains('tab-canvas-mode') &&
+    (active === sp.a || active === sp.b) && sp.a.view && sp.b.view && !sp.a.closing && !sp.b.closing);
   document.body.classList.toggle('split-on', on);
   syncViewportPreview();
   let div = $('#split-div');

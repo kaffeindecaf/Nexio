@@ -133,7 +133,7 @@ const DEFAULT_SETTINGS = {
   theme: 'xeno', colors: { ...THEMES.xeno },
   radius: 8, font: 'Segoe UI', monoUrl: false, uiScale: 100,
   animSpeed: 1, splash: true, glow: false, blur: 'light', ntBlobs: false, ntGrid: false, ripple: false,
-  toolbarLabels: false, showBookmarksBar: true, showStatusBar: true, tabWidth: 190, compact: false,
+  toolbarLabels: false, simpleToolbar: true, showBookmarksBar: true, showStatusBar: true, tabWidth: 190, compact: false,
   searchEngine: 'google', homepage: 'emi://newtab', startup: 'newtab',
   adblock: true, blockTrackingPings: true, dnt: true,
   slop: false, slopSound: false, slopFacts: true, slopPython: false, slopPythonStep: 0,
@@ -141,16 +141,9 @@ const DEFAULT_SETTINGS = {
   sleepMinutes: 15, lazyRestore: true, pauseWhenUnfocused: true, tabPreviews: true, tabPreviewImages: 'auto',
   linuxDisplayBackend: 'auto', closeAnimation: true, incognitoTheme: true,
   greeting: '', showClock: false, clock24: true, ntBg: '',
-  speedDial: [
-    { t: 'YouTube', u: 'https://www.youtube.com' },
-    { t: 'Google', u: 'https://www.google.com' },
-    { t: 'GitHub', u: 'https://github.com' },
-    { t: 'Reddit', u: 'https://www.reddit.com' },
-    { t: 'Wikipedia', u: 'https://www.wikipedia.org' },
-    { t: 'Twitch', u: 'https://www.twitch.tv' },
-    { t: 'Discord', u: 'https://discord.com/app' },
-    { t: 'Roblox', u: 'https://www.roblox.com' }
-  ],
+  showWeather: false, showFocusWidget: false, showBookmarksWidget: false, jumpBackIn: false,
+  showRatesWidget: false, showDownloadsWidget: false,
+  speedDial: [],
   customCss: '/* Your own CSS — applied live to Nexio.\n   Example:\n.tab.active { border-color: var(--accent); }\n*/\n',
   vpn: { enabled: false, mode: 'tor', torConnection: 'auto', torBridges: '', type: 'socks5', host: '', port: '', bypass: '' }
 };
@@ -246,6 +239,7 @@ function applySettings() {
   b.classList.toggle('hide-bookmarks', !s.showBookmarksBar);
   b.classList.toggle('hide-status', !s.showStatusBar);
   b.classList.toggle('compact', !!s.compact);
+  b.classList.toggle('simple-toolbar', s.simpleToolbar !== false);
   b.classList.toggle('mono-url', !!s.monoUrl);
   $('#custom-css').textContent = s.customCss || '';
   nxSyncSlop();
@@ -259,7 +253,7 @@ function nxToastSlot(el, key) {
   if (key) $$('.toast', box).forEach(o => { if (o.dataset.key === key) o.remove(); });
   el.dataset.key = key || '';
   box.appendChild(el);
-  const live = $$('.toast:not(.out):not(.update-notice)', box);
+  const live = $$('.toast:not(.out)', box);
   live.slice(0, Math.max(0, live.length - 4)).forEach(o => o.remove());
 }
 function toast(msg, kind = '', ms = 2600, key) {
@@ -271,43 +265,66 @@ function toast(msg, kind = '', ms = 2600, key) {
   setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), dur(260) + 20); }, ms);
 }
 
-function updateMessage(update) {
-  const release = update.prerelease ? `Nexio ${update.version} prerelease` : `Nexio ${update.version}`;
-  if (!update.packages.length) return `${release} is available on GitHub.`;
-  return update.verification === 'github' ? `${release} is available. The download is checked against GitHub’s SHA-256 checksum.` :
-    `${release} is available.`;
+let nxUpdate = { phase: 'idle' };
+const nxUpdateBusy = new Set(['checking', 'choosing', 'downloading', 'saving', 'restarting']);
+
+function renderUpdateStatus(update = nxUpdate) {
+  nxUpdate = update;
+  const { phase, version, target, install, progress, message } = update;
+  const busy = nxUpdateBusy.has(phase);
+  const available = !!target && (phase === 'available' || phase === 'error');
+  const action = available ? (install ? 'Update and restart' : 'Save update') : 'Check for updates';
+  const status = message || ({
+    checking: 'Checking for updates…',
+    available: target ? `Nexio ${version}${update.prerelease ? ' prerelease' : ''} is available. ${install
+      ? 'Nexio will save your regular tabs and restart.'
+      : 'Save the package to install it manually.'}` : `Nexio ${version} is available, but a verified package is unavailable.`,
+    current: 'Nexio is up to date.',
+    choosing: 'Choose where to save the update.',
+    downloading: progress === 100 ? 'Verifying the download…' : `Downloading update · ${progress || 0}%`,
+    saving: 'Saving browser changes…',
+    restarting: 'Installing and restarting Nexio…',
+    saved: 'Update saved. Close Nexio before installing.'
+  })[phase] || '';
+  const button = $('#app-update');
+  button.hidden = !(version || phase === 'installed' || phase === 'restarting');
+  button.disabled = busy || phase === 'installed' || phase === 'saved';
+  button.dataset.phase = phase;
+  $('span', button).textContent = ({
+    available: `Update ${version}`, downloading: progress === 100 ? 'Verifying…' : `Update ${progress || 0}%`,
+    saving: 'Saving…', restarting: 'Restarting…', saved: 'Update saved', installed: 'Updated', error: 'Retry update'
+  })[phase] || action;
+  button.title = [busy ? '' : action, status].filter(Boolean).join(' · ');
+  button.setAttribute('aria-label', button.title);
+  const liveStatus = $('#app-update-status');
+  if (phase !== 'downloading') liveStatus.textContent = status;
+  const settingsButton = $('#update-check');
+  if (settingsButton) {
+    settingsButton.disabled = busy;
+    settingsButton.textContent = action;
+    $('#update-status').textContent = status;
+  }
 }
 
-async function saveNexioUpdate(target, status, update) {
-  status.textContent = 'Downloading and verifying…';
-  const result = await api.downloadUpdate(target).catch(() => ({ error: 'Could not download the update.' }));
-  status.textContent = result.saved ? 'Update saved. Close Nexio before installing.' :
-    result.error || updateMessage(update);
-  return result.saved;
+async function runUpdateAction() {
+  if (nxUpdateBusy.has(nxUpdate.phase)) return;
+  try {
+    const install = nxUpdate.target && ['available', 'error'].includes(nxUpdate.phase);
+    renderUpdateStatus(await (install ? api.downloadUpdate() : api.checkUpdate()));
+  } catch {
+    renderUpdateStatus({ ...nxUpdate, phase: 'error', message: 'Could not complete the update. Try again.' });
+  }
 }
 
-api.on('app:update-available', update => {
-  const el = document.createElement('div');
-  el.className = 'toast has-actions update-notice';
-  el.innerHTML = `${icon('download')}<span role="status"></span><button type="button" class="btn sm primary"></button>
-    <button type="button" class="btn sm">Dismiss</button>`;
-  const status = $('[role="status"]', el);
-  const [action, dismiss] = $$('button', el);
-  const target = update.packages[0]?.target;
-  action.textContent = target ? 'Download update' : 'View release';
-  dismiss.onclick = () => el.remove();
-  action.onclick = async () => {
-    if (!target) {
-      createTab(update.releaseUrl);
-      el.remove();
-      return;
-    }
-    action.disabled = true;
-    action.hidden = !!(await saveNexioUpdate(target, status, update));
-    action.disabled = false;
-  };
-  nxToastSlot(el, 'startup-update');
-  status.textContent = updateMessage(update);
+$('#app-update').onclick = runUpdateAction;
+api.on('app:update-state', renderUpdateStatus);
+api.updateStatus().then(renderUpdateStatus).catch(() => {});
+api.on('app:update-prepare', async token => {
+  flushSaves();
+  let saved = false;
+  try { saved = !!S.settings && (!stickyNotes || await stickyNotes.save()); } catch { }
+  const regular = tabs.filter(t => !t.incognito && !t.google && t.url);
+  await api.updatePrepared(token, { saved, urls: regular.map(t => t.url), activeIndex: regular.indexOf(active) }).catch(() => {});
 });
 
 let openPop = null;
@@ -456,7 +473,8 @@ let tabSeq = 0;
 let dragTab = null;
 
 function createTab(url = 'emi://newtab', o = {}) {
-  const t = { id: ++tabSeq, url: '', title: 'New Tab', favicon: null, loading: false, internal: null, view: null, ready: false, incognito: !!o.incognito, google: !!o.google && !o.incognito, zoom: 1, internalOrigin: null, audible: false, muted: false, error: null, lastActive: Date.now(), sleeping: false };
+  const incognito = !!(S.win?.incognito || o.incognito);
+  const t = { id: ++tabSeq, url: '', title: 'New Tab', favicon: null, loading: false, internal: null, view: null, ready: false, incognito, google: !!o.google && !incognito, zoom: 1, internalOrigin: null, audible: false, muted: false, error: null, lastActive: Date.now(), sleeping: false };
   const el = document.createElement('div');
   el.className = 'tab enter' + (t.incognito ? ' incognito' : '');
   el.draggable = !t.google;
@@ -534,7 +552,7 @@ function canSleepTab(t) {
     /^(https?|file):/i.test(t.url) && !(nxSplit && (t === nxSplit.a || t === nxSplit.b)));
 }
 function canAutoSleepTab(t) {
-  if (t.pinned || !canSleepTab(t)) return false;
+  if (t.pinned || !canSleepTab(t) || t.view.classList.contains('canvas-page-visible')) return false;
   const hosts = S.settings?.keepAwakeHosts;
   if (!Array.isArray(hosts) || !hosts.length) return true;
   const current = hostOf(t.url).replace(/\.$/, '');
@@ -627,10 +645,12 @@ function activate(t) {
   closeFind();
   showActive();
   reportSiteGraphVisit(t);
+  if ($('#content').classList.contains('tab-canvas-overview')) return;
   if (t.internal === 'newtab') setTimeout(() => { if (active === t) $('#nt-q')?.focus(); }, 40);
   else if (!t.internal && t.view) setTimeout(() => {
     const focused = document.activeElement;
-    if (active === t && !t.internal && t.ready && focused !== $('#url') && !viewportControls.contains(focused)) t.view?.focus();
+    if (active === t && !t.internal && t.ready && focused !== $('#url') &&
+        !$('#findbar').contains(focused) && !viewportControls.contains(focused)) t.view?.focus();
   }, 30);
 }
 
@@ -1420,6 +1440,7 @@ function accountHtml() {
 function bindAccount(root) {
   $$('[data-g]', root).forEach(button => button.addEventListener('click', async () => {
     closePop();
+    if (S.win?.incognito) return toast('Open the Google session from a regular window');
     if (!await api.googleOpen(button.dataset.g).catch(() => false)) toast('Could not open the Google session', 'err');
   }));
   $('[data-google-clear]', root)?.addEventListener('click', async () => {
@@ -1429,7 +1450,8 @@ function bindAccount(root) {
   });
 }
 function profilePopover() {
-  bindAccount(popover($('#btn-profile'), accountHtml(), { cls: 'acctpop' }));
+  const profile = $('#btn-profile');
+  bindAccount(popover(profile.offsetParent ? profile : $('#btn-menu'), accountHtml(), { cls: 'acctpop' }));
 }
 
 async function openPdfFiles() {
@@ -1603,6 +1625,7 @@ function paletteCommands() {
     c('New tab', 'newtab', 'Ctrl+T', () => createTab()),
     c('New incognito tab', 'incog', 'Ctrl+Shift+N', () => createTab('emi://newtab', { incognito: true })),
     c('Reopen closed tab', 'history', 'Ctrl+Shift+T', reopenClosed),
+    ...(!S.win?.incognito ? [c('Canvas Clips', 'bookmark', '', () => canvasClips.open())] : []),
     c('Take screenshot', 'camera', 'Ctrl+Shift+S', takeScreenshot),
     c('Picture-in-picture video', 'pip', 'Ctrl+Shift+X', pictureInPicture),
     c('Zen mode', 'expand', 'F9', () => toggleZen()),
@@ -1735,7 +1758,10 @@ function mainMenu() {
     { icon: 'search', label: 'Find in page', k: 'Ctrl+F', run: openFind },
     { icon: 'command', label: 'Command palette', k: 'Ctrl+Shift+P', run: openPalette },
     { html: '<details class="menu-tools"><summary>More tools</summary></details>' },
+    { icon: 'home', label: 'Home', k: 'Alt+Home', run: goHome },
+    { icon: 'puzzle', label: 'Plugins & extensions', run: () => openPage('plugins') },
     { icon: 'network', label: 'Site graph', k: 'Ctrl+Alt+G', run: nxToggleSiteGraph },
+    ...(!S.win?.incognito ? [{ icon: 'bookmark', label: 'Canvas Clips', run: () => canvasClips.open($('#btn-menu')) }] : []),
     { icon: 'history', label: 'Tab Time Machine', run: () => openTabTimeMachine() },
     { icon: 'shield', label: 'Browser proxy', run: () => openPage('settings', 'vpn') },
     { icon: 'import', label: 'Import from another browser…', run: () => importDialog(false) },
@@ -1811,19 +1837,32 @@ function tileIcon(u, t) {
 }
 function renderNewTab(el) {
   const s = S.settings;
+  const hasShortcuts = s.speedDial.length > 0;
   const tab = active;
   const incognito = tab?.incognito;
+  const personalWidgets = nxNewTabWidgetsAllowed();
   const d = new Date();
   el.innerHTML = `<div class="nt">
     ${ntBackgroundHtml()}
-    ${s.ntGrid ? '<div class="nt-grid"></div>' : ''}
-    ${s.ntBlobs ? '<div class="nt-blobs"><i></i><i></i><i></i></div>' : ''}
+    ${personalWidgets && (s.showWeather || s.showFocusWidget || s.showBookmarksWidget || s.showDownloadsWidget || s.showRatesWidget) ? `<div class="nt-widgets" role="group" aria-label="New tab widgets">
+      ${s.showWeather ? '<button class="nt-widget" id="nt-weather" type="button"></button>' : ''}
+      ${s.showFocusWidget ? `<button class="nt-widget" id="nt-focus-widget" type="button">
+        <span class="nt-widget-icon" aria-hidden="true">${icon('target')}</span>
+        <span class="nt-widget-copy"><b>Focus</b><small id="nt-focus-detail">${nxFocusCountdown(nxFocusLeft())}</small></span></button>` : ''}
+      ${s.showBookmarksWidget ? `<button class="nt-widget" id="nt-bookmarks-widget" type="button">
+        <span class="nt-widget-icon" aria-hidden="true">${icon('star')}</span>
+        <span class="nt-widget-copy"><b>Bookmarks</b><small>${S.bookmarks.length.toLocaleString()} saved</small></span></button>` : ''}
+      ${s.showDownloadsWidget ? `<button class="nt-widget" id="nt-downloads-widget" type="button">
+        <span class="nt-widget-icon" aria-hidden="true">${icon('download')}</span>
+        <span class="nt-widget-copy"><b>Downloads</b><small>${S.downloads.filter(d => !d.privateSession && !d.googleSession && d.done && d.state === 'completed').length.toLocaleString()} completed</small></span></button>` : ''}
+      ${s.showRatesWidget ? '<section class="nt-widget nt-widget-panel" id="nt-rates-widget" aria-label="Exchange rates"></section>' : ''}
+    </div>` : ''}
     <div class="nt-center">
       ${incognito ? incogHero() : `<h1 class="nt-brand"><span class="nt-logo" aria-hidden="true">${logoSvg()}</span>Nexio</h1>`}
-      ${s.showClock ? `<div class="nt-meta"><span class="nt-clock" id="nt-clock">${clockHtml()}</span><span class="nt-date">${d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}</span></div>` : ''}
+      ${personalWidgets && s.showClock ? `<div class="nt-meta"><span class="nt-clock" id="nt-clock">${clockHtml()}</span><span class="nt-date">${d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}</span></div>` : ''}
       ${!incognito && (s.greeting || s.userName) ? `<div class="nt-greet">${esc(s.greeting)}</div>` : ''}
       <form class="nt-search" id="nt-form">${icon('search')}<input id="nt-q" aria-label="Search or enter an address" placeholder="Search ${esc((ENGINES[s.searchEngine] || ENGINES.google).name)} or enter an address" spellcheck="false" autocomplete="off"></form>
-      <section class="nt-shortcuts" aria-labelledby="nt-shortcuts-label">
+      ${hasShortcuts ? `<section class="nt-shortcuts" aria-labelledby="nt-shortcuts-label">
         <div class="nt-section-head">
           <h2 id="nt-shortcuts-label">Shortcuts</h2>
           <button class="nt-add" id="nt-add" type="button">${icon('plus')}Add shortcut</button>
@@ -1834,9 +1873,9 @@ function renderNewTab(el) {
             <button type="button" class="tx" aria-label="Options for ${esc(x.t)}" aria-expanded="false" title="Shortcut options">${icon('menu')}</button>
           </div>`).join('')}
         </div>
-      </section>
+      </section>` : ''}
     </div>
-    <div class="nt-custom nt-actions">${!incognito ? `<button class="btn sm" id="nt-notes">${icon('notepad')}Notes</button>` : ''}<button class="btn sm" id="nt-custom">${icon('palette')}Customize</button></div>
+    <div class="nt-custom nt-actions">${!hasShortcuts ? `<button class="btn sm" id="nt-add" type="button">${icon('plus')}Add shortcut</button>` : ''}${!incognito ? `<button class="btn sm" id="nt-notes">${icon('notepad')}Notes</button>` : ''}<button class="btn sm" id="nt-custom">${icon('palette')}Customize</button>${personalWidgets ? `<button class="btn sm" id="nt-add-widgets" type="button" aria-expanded="false">${icon('plus')}Add widgets</button>` : ''}</div>
   </div>`;
   $$('img[data-letter]', el).forEach(img => {
     img.onload = () => { if (img.naturalWidth <= 1) return img.onerror(); img.parentElement.classList.add('has-img'); };
@@ -1911,9 +1950,12 @@ function renderNewTab(el) {
   });
   $('#nt-custom', el).addEventListener('click', () => openPage('settings', 'newtab'));
   $('#nt-notes', el)?.addEventListener('click', event => toggleStickyNotes(event.currentTarget));
+  $('#nt-focus-widget', el)?.addEventListener('click', event => nxFocusMenu(event.currentTarget));
+  $('#nt-bookmarks-widget', el)?.addEventListener('click', openBookmarkLibrary);
+  nxMountNewTabWidgets(el);
   const igv = $('#ig-vpn', el); if (igv) igv.onclick = () => vpnPopover();
   const gr = $('.nt-greet', el); if (gr && document.body.classList.contains('th-p5')) gr.innerHTML = [...gr.textContent].map(ch => ch === ' ' ? '<i class="sp"></i>' : `<span>${esc(ch)}</span>`).join('');
-  if (s.showClock) clockTimer = setInterval(() => { if (document.hidden) return; const c = $('#nt-clock'); if (c) c.innerHTML = clockHtml(); }, 5000);
+  if (personalWidgets && s.showClock) clockTimer = setInterval(() => { if (document.hidden) return; const c = $('#nt-clock'); if (c) c.innerHTML = clockHtml(); }, 5000);
 }
 
 /* --- history --- */
@@ -2074,13 +2116,17 @@ function renderSettings(el) {
         ${optToggle('showBookmarksBar', 'Bookmarks bar', 'Ctrl+Shift+B')}
         ${optToggle('showStatusBar', 'Status bar', 'Bottom bar with link preview, zoom, blocked ads and proxy status')}
         ${optToggle('compact', 'Compact mode', 'Tighter, smaller chrome')}
+        ${optToggle('simpleToolbar', 'Simplified toolbar', 'Move Home, Plugins & extensions, and Google session into the browser menu.')}
         ${optRange('tabWidth', 'Tab width', '', 110, 300, 5, 'px')}
         ${optToggle('closeWindowOnLastTab', 'Close window with last tab', 'Otherwise a fresh new tab opens')}
       </section>
       <section class="card" id="sec-newtab"><h2>${icon('newtab')}New tab</h2>
         ${optText('greeting', 'Greeting', 'Leave empty to hide', 'Welcome back')}
-        ${optToggle('showClock', 'Clock', '')}
-        ${optToggle('clock24', '24-hour clock', '')}
+        <section id="nt-widget-settings" aria-labelledby="nt-widget-settings-title">
+          <h3 id="nt-widget-settings-title">Widgets</h3>
+          ${NX_NEW_TAB_WIDGETS.map(([key, title, description]) => optToggle(key, title, description)).join('')}
+          <div class="nt-clock-format">${optToggle('clock24', '24-hour clock', '')}</div>
+        </section>
         ${optText('ntBg', 'Background image URL', 'Any image link (https://…)', 'https://…/wallpaper.jpg')}
         <div class="opt"><div class="ol"><b>Shortcuts</b><small>Tiles on the new tab page — right-click a tile to edit it too</small></div><div class="oc"><button class="btn sm" id="sd-add">${icon('plus')}Add</button></div></div>
         <div class="sd-list" id="sd-list">${s.speedDial.map((x, i) => `<div class="sd-item" style="animation-delay:${dur(i * 20)}ms"><input class="inp" data-sd="${i}" data-f="t" value="${esc(x.t)}" style="width:160px"><input class="inp" data-sd="${i}" data-f="u" value="${esc(x.u)}"><button class="icon-btn" data-sdu="${i}" title="Move up">${icon('up')}</button><button class="icon-btn" data-sdd="${i}" title="Remove">${icon('trash')}</button></div>`).join('')}</div>
@@ -2131,40 +2177,13 @@ function renderSettings(el) {
       </section>
       <section class="card" id="sec-about"><h2><button type="button" class="dev-egg-icon dev-egg-trigger" aria-label="About Nexio illustration">${icon('info')}</button>About</h2>
         <div class="about"><div class="lg">${logoSvg()}</div><div><b>Nexio</b><small>v${esc(info.version || '1.0.0')} · Chromium ${esc(info.chrome || '')} · Electron ${esc(info.electron || '')}</small></div></div>
-        <div class="opt"><div class="ol"><b>Updates</b><small id="update-status" aria-live="polite"></small></div><div class="oc"><select id="update-package" class="inp sm" aria-label="Update package" hidden></select><button class="btn sm" id="update-check">Check for updates</button></div></div>
+        <div class="opt"><div class="ol"><b>Updates</b><small id="update-status" aria-live="polite"></small></div><div class="oc"><button class="btn sm" id="update-check">Check for updates</button></div></div>
       </section>
     </div>
   </div></div>`;
   nxBindDevEgg($('#sec-about .dev-egg-icon', el), 'assets/dev/extensions-cutout.png', 'Cat illustration');
-  const updateCheck = $('#update-check', el);
-  const updateStatusText = $('#update-status', el);
-  const updatePackage = $('#update-package', el);
-  updateCheck.onclick = async () => {
-    updateCheck.disabled = true;
-    updateStatusText.textContent = 'Checking…';
-    const update = await api.checkUpdate().catch(() => ({ error: 'Could not verify the latest release.' }));
-    if (update.releaseUrl) {
-      updateStatusText.textContent = updateMessage(update);
-      if (update.packages.length) {
-        for (const { target, label } of update.packages) updatePackage.add(new Option(label, target));
-        updatePackage.hidden = update.packages.length === 1;
-        updateCheck.textContent = 'Download update';
-        updateCheck.onclick = async () => {
-          updateCheck.disabled = true;
-          updatePackage.disabled = true;
-          await saveNexioUpdate(updatePackage.value, updateStatusText, update);
-          updateCheck.disabled = false;
-          updatePackage.disabled = false;
-        };
-      } else {
-        updateCheck.textContent = 'View release';
-        updateCheck.onclick = () => createTab(update.releaseUrl);
-      }
-    } else {
-      updateStatusText.textContent = update.error || 'Nexio is up to date.';
-    }
-    updateCheck.disabled = false;
-  };
+  $('#update-check', el).onclick = runUpdateAction;
+  renderUpdateStatus();
   bindSettings(el);
   const graphicsStatus = $('#graphics-status', el);
   const graphicsFeature = status => !status ? 'unknown' : status.startsWith('enabled') ? 'accelerated' : 'software or unavailable';
@@ -2178,10 +2197,10 @@ function renderSettings(el) {
   else $('.set-nav button', el).classList.add('on');
 }
 function scrollToSection(id) {
-  const c = $('#sec-' + id);
+  const c = id === 'widgets' ? $('#nt-widget-settings') : $('#sec-' + id);
   if (!c) return;
   c.scrollIntoView({ block: 'start' });
-  $$('.set-nav button').forEach(b => b.classList.toggle('on', b.dataset.sec === id));
+  $$('.set-nav button').forEach(b => b.classList.toggle('on', b.dataset.sec === (id === 'widgets' ? 'newtab' : id)));
 }
 function settingChanged(key) {
   applySettings();
@@ -2502,9 +2521,9 @@ function navHistoryMenu(e, dir) {
     if (S.vpnError) toast(S.vpnError, 'err', 5200);
   }
   const startup = S.settings.startup;
-  if (S.win.secondary) {
+  if (S.win.secondary || S.win.incognito || S.win.restoreAfterUpdate) {
     const list = (S.win.urls && S.win.urls.length) ? S.win.urls : ['emi://newtab'];
-    list.forEach((u, i) => createTab(u, { background: i > 0, lazy: S.settings.lazyRestore, incognito: S.win.incognito }));
+    list.forEach((u, i) => createTab(u, { background: i !== (S.win.activeIndex || 0), lazy: S.settings.lazyRestore }));
   } else if (startup === 'restore' && Array.isArray(data.session) && data.session.length) {
     data.session.forEach((u, i) => createTab(u, { background: i > 0, lazy: S.settings.lazyRestore }));
   } else createTab(startup === 'home' ? S.settings.homepage : 'emi://newtab');

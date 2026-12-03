@@ -277,7 +277,7 @@
 
   function branchSway(start, time) {
     const age = time - start;
-    return age < 560 ? Math.sin(age / 52) * (1 - age / 560) ** 2 * 5 : 0;
+    return age < 460 ? Math.sin(age / 58) * (1 - age / 460) ** 2 * 2.4 : 0;
   }
 
   function drawScenery(state, ctx, w, h, time) {

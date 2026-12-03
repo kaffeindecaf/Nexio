@@ -579,7 +579,7 @@ const nxRenderNewTab8 = renderNewTab;
 renderNewTab = function (el) {
   nxRenderNewTab8(el);
   const t = active;
-  if (!t || t.incognito || S.settings.jumpBackIn === false) return;
+  if (!t || !nxNewTabWidgetsAllowed() || !S.settings.jumpBackIn) return;
   const center = $('.nt-center', el);
   if (!center) return;
   const unread = nxRL().filter(x => !x.read).slice(0, 2);

@@ -12,6 +12,8 @@ const { setTimeout: delay } = require('node:timers/promises');
 const executable = path.resolve(process.argv[2]);
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'nexio-release-'));
 const profile = path.join(temp, 'profile');
+const testProfile = path.join(temp, 'ignored-profile');
+const shots = path.join(temp, 'ignored-shots');
 
 async function availablePort() {
   const server = createServer().listen(0, '127.0.0.1');
@@ -26,7 +28,14 @@ async function probe(existing) {
   const child = spawn(executable, [...process.argv.slice(3), '--user-data-dir=' + profile,
     '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=' + port], {
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, EMI_PROFILE: '', EMI_DEBUG: '', EMI_SHOTS: '' }
+    env: {
+      ...process.env,
+      EMI_PROFILE: testProfile,
+      EMI_DEBUG: '1',
+      EMI_SHOTS: shots,
+      EMI_SHOT_DELAY: '1',
+      EMI_STEPS: JSON.stringify([['automation', 'window.releaseSmokeAutomationRan = true', 1]])
+    }
   });
   const exited = new Promise((resolve, reject) => {
     child.once('error', reject);
@@ -85,16 +94,20 @@ async function probe(existing) {
       if (!ready) await delay(200);
     }
     assert.ok(ready, 'Nexio chrome must finish startup');
+    assert.equal(await evaluate('Boolean(window.releaseSmokeAutomationRan)'), false, 'Packaged Nexio must ignore test automation');
     const expectedUpdate = process.env.NEXIO_EXPECT_UPDATE;
     if (!existing && expectedUpdate) {
       const update = await evaluate('api.checkUpdate()', 20000);
       if (expectedUpdate === 'up-to-date') {
-        assert.deepEqual(update, { upToDate: true });
+        assert.equal(update.phase, 'current', JSON.stringify(update));
       } else {
         assert.equal(update.version, expectedUpdate, JSON.stringify(update));
         assert.equal(update.prerelease, true);
         assert.equal(update.verification, 'github');
-        assert.ok(update.packages.length, 'GitHub must offer an installer for this platform');
+        assert.equal(update.phase, 'available');
+        assert.ok(update.target, 'GitHub must offer an installer for this platform');
+        assert.equal(update.install, false, 'Digest-only packages must use the manual installer');
+        assert.equal(await evaluate("document.getElementById('app-update').hidden"), false, 'The title bar should announce available updates');
       }
       console.log('Packaged updater checked the live Nexio GitHub releases.');
     }
@@ -151,6 +164,9 @@ async function probe(existing) {
     await evaluate("setTimeout(() => api.win('close'), 0); true");
     const resultExit = await Promise.race([exited, delay(7000, null, { ref: false })]);
     assert.deepEqual(resultExit, { code: 0, signal: null }, 'Nexio must close cleanly');
+    assert.ok(fs.existsSync(path.join(profile, 'emibroswer-data.json')), 'Nexio must use the requested profile');
+    assert.equal(fs.existsSync(testProfile), false, 'Packaged Nexio must ignore the development profile');
+    assert.equal(fs.existsSync(shots), false, 'Packaged Nexio must ignore screenshot automation');
   } catch (error) {
     if (output) process.stderr.write(output + '\n');
     throw error;

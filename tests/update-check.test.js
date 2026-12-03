@@ -152,7 +152,7 @@ test('publishes only matching packages and never replaces an existing file', asy
   const target = 'windows-nsis-x64';
   const name = 'Nexio-Setup.exe';
   const destination = path.join(directory, name);
-  const download = bytes => downloadUpdate(transport([bytes]).net, {}, update, target, destination);
+  const download = (bytes, progress) => downloadUpdate(transport([bytes]).net, {}, update, target, destination, progress);
 
   for (const corrupt of [Buffer.alloc(installer.length), installer.subarray(1), Buffer.concat([installer, Buffer.alloc(1)])]) {
     await assert.rejects(download(corrupt), /expected/);
@@ -165,7 +165,9 @@ test('publishes only matching packages and never replaces an existing file', asy
   await assert.rejects(download({ chunks: interrupted() }), /Connection lost/);
   assert.deepEqual(await fs.readdir(directory), []);
 
-  await download(installer);
+  const progress = [];
+  await download(installer, (bytes, total) => progress.push([bytes, total]));
+  assert.deepEqual(progress.at(-1), [installer.length, installer.length]);
   assert.deepEqual(await fs.readdir(directory), [name]);
   assert.deepEqual(await fs.readFile(destination), installer);
   if (process.platform === 'win32') {

@@ -258,6 +258,11 @@ setInterval(() => {
 
 /* ------------------------------------------------------------ focus sessions: a timer that blocks distracting sites */
 function nxFocusLeft() { return Math.max(0, (+S.settings.focusUntil || 0) - Date.now()); }
+function nxFocusCountdown(left) {
+  if (!left) return 'Start a session';
+  const seconds = Math.ceil(left / 1000);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
 function nxFocusBlocked(t) {
   if (!t || t.internal || !nxFocusLeft()) return false;
   const h = hostOf(t.url || '');
@@ -284,6 +289,8 @@ function nxFocusMenu(anchor) {
 }
 function nxFocusTick() {
   const left = nxFocusLeft();
+  const detail = $('#nt-focus-detail');
+  if (detail) detail.textContent = nxFocusCountdown(left);
   let chip = $('#focus-chip');
   if (left && !chip) {
     chip = document.createElement('button');
@@ -294,7 +301,7 @@ function nxFocusTick() {
   }
   if (chip) {
     if (!left) chip.remove();
-    else { const m = Math.floor(left / 60000), sec = Math.floor(left / 1000) % 60; chip.innerHTML = `${icon('target')}<span>${m}:${String(sec).padStart(2, '0')}</span><i style="width:${(100 - left / ((+S.settings.focusMinutes || 25) * 600)).toFixed(1)}%"></i>`; }
+    else chip.innerHTML = `${icon('target')}<span>${nxFocusCountdown(left)}</span><i style="width:${(100 - left / ((+S.settings.focusMinutes || 25) * 600)).toFixed(1)}%"></i>`;
   }
   if (!left && +S.settings.focusUntil) return nxFocusStop(true);
   // the shield over blocked sites

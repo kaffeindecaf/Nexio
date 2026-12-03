@@ -34,6 +34,14 @@ jobs:
         run: |
           $env:NEXIO_OPENSSL = Join-Path $env:ProgramFiles 'Git/usr/bin/openssl.exe'
           node tests/credential-tour.js
+      - name: Check window ownership and private session isolation
+        shell: pwsh
+        run: ./tests/run-window-security.ps1
+      - name: Check Canvas controls, page state, and research clips
+        run: |
+          node --test tests/canvas-clips.test.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tests/tab-canvas.js
       - name: Recover a stopped tab renderer
         shell: pwsh
         run: |

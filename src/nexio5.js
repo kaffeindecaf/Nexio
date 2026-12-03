@@ -121,7 +121,9 @@ function nxRestoreGroups() {
 /* ------------------------------------------------------------ hooks into the tab system */
 const nxCreateTab5 = createTab;
 createTab = function (url, o = {}) {
-  const t = nxCreateTab5(url, o);
+  const limit = Number(S.settings?.memorySaver);
+  const defer = o.background && o.lazy == null && limit > 0 && tabs.filter(isAwakePage).length >= limit;
+  const t = nxCreateTab5(url, defer ? { ...o, lazy: true } : o);
   // a tab opened from a grouped tab joins its group
   if (o.afterActive && !t.incognito && !t.google) { const prev = tabs[tabs.indexOf(t) - 1]; if (prev && prev.group && prev !== t) t.group = prev.group; }
   if (nxGroups.length) nxRenderGroups();
@@ -444,12 +446,15 @@ function nxTaskManager() {
   w.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
   w.tabIndex = -1; setTimeout(() => w.focus(), 30);
   const mb = k => k >= 1024 * 1024 ? (k / 1048576).toFixed(1) + ' GB' : Math.round(k / 1024) + ' MB';
+  let sampling = false;
   const refresh = async () => {
     if (!w.isConnected) return clearInterval(timer);
+    if (sampling || document.hidden || w.classList.contains('out')) return;
     const live = tabs.filter(t => t.view && t.ready && !t.internal);
     const ids = live.map(t => { try { return t.view.getWebContentsId(); } catch { return 0; } });
-    const m = await api.metrics(ids).catch(() => null);
-    if (!m || !w.isConnected) return;
+    sampling = true;
+    const m = await api.metrics(ids).catch(() => null).finally(() => { sampling = false; });
+    if (!m || !w.isConnected || document.hidden || w.classList.contains('out')) return;
     const byPid = new Map(m.procs.map(p => [p.pid, p]));
     const used = new Set();
     const rows = [];
@@ -481,10 +486,11 @@ function nxTaskManager() {
 }
 
 /* ------------------------------------------------------------ memory saver: keep at most N tabs awake */
+const isAwakePage = t => t.view && !t.internal && !t.sleeping && !t.closing;
 function nxMemorySaver() {
   const n = +S.settings.memorySaver;
   if (!n) return;
-  const awake = tabs.filter(t => t.view && !t.internal && !t.sleeping && !t.closing);
+  const awake = tabs.filter(isAwakePage);
   if (awake.length <= n) return;
   awake.filter(canAutoSleepTab)
     .sort((a, b) => a.lastActive - b.lastActive)
@@ -557,44 +563,82 @@ function nxTabSearch() {
   setTimeout(() => q.focus(), 30);
 }
 
-/* ------------------------------------------------------------ weather on the new tab page (open-meteo, no key, off until you set a city) */
-const nxWeather = { key: '', at: 0, data: null, busy: null };
-const NX_WCODE = c => c === 0 ? ['Clear', 'sun'] : c <= 2 ? ['Partly cloudy', 'cloud'] : c === 3 ? ['Cloudy', 'cloud'] : c <= 48 ? ['Fog', 'cloud'] : c <= 67 ? ['Rain', 'cloud'] : c <= 77 ? ['Snow', 'cloud'] : c <= 82 ? ['Showers', 'cloud'] : ['Thunderstorm', 'bolt'];
+/* ------------------------------------------------------------ new tab weather */
+const nxWeather = { key: '', at: 0, data: null, pending: new Map() };
+function nxWeatherCondition(code, day) {
+  if (code === 0) return ['Clear', day ? 'sun' : 'moon'];
+  if (code === 1 || code === 2) return ['Partly cloudy', 'cloud'];
+  if (code === 3) return ['Cloudy', 'cloud'];
+  if (code === 45 || code === 48) return ['Fog', 'cloud'];
+  if (code >= 51 && code <= 57) return ['Drizzle', 'cloud'];
+  if (code >= 61 && code <= 67) return ['Rain', 'cloud'];
+  if (code >= 80 && code <= 82) return ['Rain showers', 'cloud'];
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return ['Snow', 'cloud'];
+  if (code >= 95 && code <= 99) return ['Thunderstorm', 'bolt'];
+  return ['Conditions unavailable', 'cloud'];
+}
+async function nxWeatherJson(url) {
+  const response = await fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(10000) });
+  if (!response.ok) throw new Error('Weather request failed');
+  return response.json();
+}
 async function nxGetWeather() {
   const city = (S.settings.weatherCity || '').trim(), unit = S.settings.weatherUnit === 'f' ? 'fahrenheit' : 'celsius';
   if (!city) return null;
   const key = city.toLowerCase() + '|' + unit;
   if (nxWeather.key === key && nxWeather.data && Date.now() - nxWeather.at < 20 * 60000) return nxWeather.data;
-  if (nxWeather.busy && nxWeather.busyKey === key) return nxWeather.busy;
-  nxWeather.busyKey = key;
-  nxWeather.busy = (async () => {
-    const g = await fetch('https://geocoding-api.open-meteo.com/v1/search?count=1&name=' + encodeURIComponent(city)).then(r => r.json());
-    const p = g && g.results && g.results[0];
+  if (nxWeather.pending.has(key)) return nxWeather.pending.get(key);
+  const pending = (async () => {
+    const g = await nxWeatherJson('https://geocoding-api.open-meteo.com/v1/search?count=1&name=' + encodeURIComponent(city));
+    const p = g?.results?.[0];
     if (!p) return { error: `Couldn’t find “${city}”` };
-    const f = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${p.latitude}&longitude=${p.longitude}&current=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1&temperature_unit=${unit}`).then(r => r.json());
-    const d = { place: p.name, temp: Math.round(f.current.temperature_2m), code: f.current.weather_code, day: f.current.is_day, hi: Math.round(f.daily.temperature_2m_max[0]), lo: Math.round(f.daily.temperature_2m_min[0]), unit: unit === 'fahrenheit' ? '°F' : '°C' };
+    if (![p.latitude, p.longitude].every(Number.isFinite)) throw new Error('Invalid weather location');
+    const f = await nxWeatherJson(`https://api.open-meteo.com/v1/forecast?latitude=${p.latitude}&longitude=${p.longitude}&current=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1&temperature_unit=${unit}`);
+    const temp = f?.current?.temperature_2m, high = f?.daily?.temperature_2m_max?.[0], low = f?.daily?.temperature_2m_min?.[0];
+    if (!Number.isFinite(temp)) throw new Error('Invalid forecast');
+    const d = { place: p.name, temp: Math.round(temp), code: f.current.weather_code, day: f.current.is_day,
+      hi: Number.isFinite(high) ? Math.round(high) : null, lo: Number.isFinite(low) ? Math.round(low) : null,
+      unit: unit === 'fahrenheit' ? '°F' : '°C' };
     Object.assign(nxWeather, { key, at: Date.now(), data: d });
     return d;
-  })().catch(() => ({ error: 'Weather is offline' })).finally(() => { nxWeather.busy = null; });
-  return nxWeather.busy;
+  })().catch(() => ({ error: 'Weather is unavailable' })).finally(() => nxWeather.pending.delete(key));
+  nxWeather.pending.set(key, pending);
+  return pending;
 }
 const nxRenderNewTab5 = renderNewTab;
 renderNewTab = function (el) {
   nxRenderNewTab5(el);
-  if (!(S.settings.weatherCity || '').trim() || active && active.incognito) return;
-  const host = el.firstElementChild || el;
-  const box = document.createElement('div');
-  box.id = 'nt-weather';
-  box.innerHTML = `<span class="wx-ic">${icon('cloud')}</span><span class="wx-t">…</span>`;
-  host.appendChild(box);
-  box.onclick = () => openPage('settings', 'newtab');
-  nxGetWeather().then(d => {
-    if (!box.isConnected || !d) return;
-    if (d.error) { box.innerHTML = `<span class="wx-ic">${icon('cloud')}</span><span class="wx-t"><small>${esc(d.error)}</small></span>`; return; }
-    const [label, ic] = NX_WCODE(d.code);
-    box.innerHTML = `<span class="wx-ic">${icon(d.code === 0 && !d.day ? 'moon' : ic)}</span><span class="wx-t"><b>${d.temp}${d.unit}</b><small>${esc(label)} · ${esc(d.place)}</small><small>H ${d.hi}° · L ${d.lo}°</small></span>`;
-    box.classList.add('in');
-  });
+  const box = $('#nt-weather', el);
+  if (!box) return;
+  const draw = (ic, title, detail, range = '', forecast = false) => {
+    box.classList.toggle('has-forecast', forecast);
+    box.innerHTML = `<span class="nt-widget-icon" aria-hidden="true">${icon(ic)}</span><span class="nt-widget-copy" aria-live="polite">
+      <b>${esc(title)}</b><small>${esc(detail)}</small>${range ? `<small>${esc(range)}</small>` : ''}</span>`;
+  };
+  let version = 0;
+  const refresh = async () => {
+    const request = ++version;
+    const city = (S.settings.weatherCity || '').trim();
+    box.title = city ? 'Change weather city' : 'Set weather city';
+    if (!city) return draw('cloud', 'Weather', 'Set city');
+    draw('cloud', 'Weather', `Loading ${city}…`);
+    const d = await nxGetWeather();
+    if (!box.isConnected || version !== request || !d) return;
+    if (d.error) return draw('cloud', d.error, 'Change city or try again');
+    const [label, ic] = nxWeatherCondition(d.code, d.day);
+    const range = d.hi !== null && d.lo !== null ? `High ${d.hi}° · Low ${d.lo}°` : '';
+    draw(ic, `${d.temp}${d.unit}`, `${d.place} · ${label}`, range, true);
+  };
+  box.onclick = async () => {
+    const value = await modal('Weather city', [{ label: 'City', value: S.settings.weatherCity, placeholder: 'e.g. Berlin' }]);
+    if (!box.isConnected) return;
+    box.focus();
+    if (!value) return;
+    S.settings.weatherCity = value[0].slice(0, 100);
+    saveSettings();
+    void refresh();
+  };
+  void refresh();
 };
 
 /* ------------------------------------------------------------ settings, shortcuts, palette, menu */
@@ -609,15 +653,15 @@ renderSettings = function (el) {
     lay.insertAdjacentHTML('beforeend', opt('Vertical tabs', 'Show your tabs in a list on the left side. Drag its edge to resize.', sw('nx-vt', s.verticalTabs)));
     $('#nx-vt', el).onchange = e => { s.verticalTabs = e.target.checked; saveSettings(); nxApplyVTabs(); };
   }
-  const nt = $('#sec-newtab', el);
+  const nt = $('#nt-widget-settings', el);
   if (nt) {
-    nt.insertAdjacentHTML('beforeend', opt('Weather', 'Type a city to show the weather on the new tab page (from open-meteo.com). Leave empty to hide it.', `<input class="inp" id="nx-wx" value="${esc(s.weatherCity || '')}" placeholder="e.g. Riga" spellcheck="false" style="width:150px"><select class="inp" id="nx-wxu" style="width:70px"><option value="c" ${s.weatherUnit !== 'f' ? 'selected' : ''}>°C</option><option value="f" ${s.weatherUnit === 'f' ? 'selected' : ''}>°F</option></select>`));
-    $('#nx-wx', el).onchange = e => { s.weatherCity = e.target.value.trim(); saveSettings(); if (s.weatherCity) nxGetWeather().then(d => d && toast(d.error || `Weather: ${d.temp}${d.unit} in ${d.place}`, d.error ? 'err' : 'ok')); };
+    nt.insertAdjacentHTML('beforeend', opt('Weather', 'Choose the city and temperature unit for new tabs. Forecasts are provided by Open-Meteo.', `<input class="inp" id="nx-wx" aria-label="Weather city" value="${esc(s.weatherCity || '')}" placeholder="e.g. Berlin" maxlength="100" spellcheck="false" style="width:150px"><select class="inp" id="nx-wxu" aria-label="Temperature unit" style="width:70px"><option value="c" ${s.weatherUnit !== 'f' ? 'selected' : ''}>°C</option><option value="f" ${s.weatherUnit === 'f' ? 'selected' : ''}>°F</option></select>`));
+    $('#nx-wx', el).onchange = e => { s.weatherCity = e.target.value.trim(); saveSettings(); };
     $('#nx-wxu', el).onchange = e => { s.weatherUnit = e.target.value; saveSettings(); };
   }
   const pf = $('#sec-performance', el);
   if (pf) {
-    pf.insertAdjacentHTML('beforeend', opt('Memory saver', 'Set a target for awake tabs. Eligible background tabs sleep in order of least recent use.', `<select class="inp" id="nx-ms" aria-label="Target number of awake tabs">${[[0, 'Off'], [4, '4 tabs'], [6, '6 tabs'], [8, '8 tabs'], [12, '12 tabs'], [20, '20 tabs']].map(([v, l]) => `<option value="${v}" ${+s.memorySaver === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`) +
+    pf.insertAdjacentHTML('beforeend', opt('Memory saver', 'Set a target for awake tabs. At the limit, new background tabs wait until selected. Inactive tabs can sleep to free memory.', `<select class="inp" id="nx-ms" aria-label="Target number of awake tabs">${[[0, 'Off'], [4, '4 tabs'], [6, '6 tabs'], [8, '8 tabs'], [12, '12 tabs'], [20, '20 tabs']].map(([v, l]) => `<option value="${v}" ${+s.memorySaver === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`) +
       opt('Sleep tabs when memory is low', 'If your computer starts running out of RAM, the tabs you used least recently go to sleep first.', `<label class="switch"><input type="checkbox" id="nx-lowmem" ${s.sleepWhenLowMemory !== false ? 'checked' : ''}><b></b></label>`) +
       opt('Always keep sites awake', 'Enter domains separated by commas. Subdomains and pinned tabs stay awake during automatic sleeping.', `<input class="inp" id="nx-keep-awake" aria-label="Always keep sites awake" spellcheck="false" placeholder="example.com" value="${esc(Array.isArray(s.keepAwakeHosts) ? s.keepAwakeHosts.join(', ') : '')}">`) +
       opt('Task manager', 'See memory and CPU use by browser process (Shift+Esc).', `<button class="btn sm" id="nx-tm">${icon('cpu')}Open</button>`));

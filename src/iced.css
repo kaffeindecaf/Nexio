@@ -187,7 +187,7 @@ body.mat-acrylic #findbar {
   body.mat-window { --mat-body-tint: 100%; }
 }
 
-body:is(.linux-light-effects, .win10-ui, .wallpaper-glass) :is(.pop, .pal, .modal, .toast, .nxt-card, #suggest, #findbar, #tab-preview, .nt-search, .tile, #sticky-notepad, #tts-bar, #nt-weather, #focus-shield, #gesture-badge),
+body:is(.linux-light-effects, .win10-ui, .wallpaper-glass) :is(.pop, .pal, .modal, .toast, .nxt-card, #suggest, #findbar, #tab-preview, .nt-search, .tile, #sticky-notepad, #tts-bar, .nt-widget, #focus-shield, #gesture-badge),
 body:is(.linux-light-effects, .win10-ui, .wallpaper-glass) #tab-time-machine::backdrop {
   backdrop-filter: none !important;
 }

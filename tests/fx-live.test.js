@@ -116,6 +116,19 @@ test('a fast scene stays at full resolution and 30 fps', () => {
   assert.ok(gap < 40, `about 30 fps, got a frame every ${gap.toFixed(1)} ms`);
 });
 
+test('blurred scenes start at half resolution and only their owner can stop them', () => {
+  const w = world({ splash: false });
+  const widths = [];
+  w.FX.register('soft-scene', () => widths.push(w.canvas.width));
+  w.FX.startLive(w.canvas, 'soft-scene', { soft: true });
+  w.FX.stopLive({});
+  w.advance(100);
+  assert.deepEqual(widths, [400]);
+  w.FX.stopLive(w.canvas);
+  w.advance(3000);
+  assert.deepEqual(widths, [400]);
+});
+
 test('a slow scene drops to half resolution, then to 15 fps', () => {
   const w = world({ splash: false });
   const frames = [];

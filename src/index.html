@@ -39,6 +39,8 @@
         <button id="newtab-btn" class="icon-btn" title="New tab (Ctrl+T)"><i data-ic="plus"></i></button>
       </div>
       <div class="drag-fill"></div>
+      <button type="button" class="btn sm" id="app-update" hidden><i data-ic="download"></i><span></span></button>
+      <div id="app-update-status" class="sr-only" role="status"></div>
       <div class="win-ctrls">
         <button data-win="min" title="Minimize"><i data-ic="min"></i></button>
         <button data-win="max" title="Maximize"><i data-ic="max"></i></button>
@@ -64,6 +66,7 @@
       <button class="tb-btn" id="btn-downloads" title="Downloads (Ctrl+J)"><i data-ic="download"></i><span>Downloads</span><b class="dl-ring"></b></button>
       <button class="tb-btn icon-only" id="btn-plugins" title="Plugins &amp; extensions"><i data-ic="puzzle"></i></button>
       <button class="tb-btn icon-only" id="btn-profile" title="Google account"><span class="avatar"><i data-ic="user"></i></span></button>
+      <button class="tb-btn icon-only" id="btn-tab-canvas" type="button" aria-label="Tab canvas" aria-pressed="false" title="Tab canvas"><i data-ic="layout"></i><span>Canvas</span></button>
       <button class="tb-btn icon-only" id="btn-menu" title="Browser menu" aria-expanded="false"><i data-ic="menu"></i></button>
     </nav>
 
@@ -136,5 +139,8 @@
   <script src="json-compare-diff.js"></script>
   <script src="json-compare-view.js"></script>
   <script src="json-compare.js"></script>
+  <script src="tab-canvas.js"></script>
+  <script src="canvas-clips.js"></script>
+  <script src="newtab-widgets.js"></script>
 </body>
 </html>

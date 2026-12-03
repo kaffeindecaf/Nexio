@@ -100,8 +100,11 @@ function nxBgInner(s) {
 }
 function ntBackgroundHtml() {
   const s = S.settings;
-  if (s.bgType === 'none' || s.bgScope !== 'newtab') return '';
-  return `<div class="nt-bgimg nx-bg" style="background:${esc(bgCss(s))};--blur:${+s.bgBlur || 0}px;--dim:${(+s.bgDim || 0) / 100}">${nxBgInner(s)}</div>`;
+  const media = s.bgType !== 'none' && s.bgScope === 'newtab'
+    ? `<div class="nt-bgimg nx-bg" style="background:${esc(bgCss(s))};--blur:${+s.bgBlur || 0}px;--dim:${(+s.bgDim || 0) / 100}">${nxBgInner(s)}</div>`
+    : '';
+  return media + (s.ntGrid ? '<div class="nt-grid"></div>' : '') +
+    (s.ntBlobs ? '<div class="nt-blobs"><i></i><i></i><i></i></div>' : '');
 }
 
 /* ------------------------------------------------------------ settings application */
@@ -254,6 +257,7 @@ api.on('ctx', p => {
   } else if (p.selectionText && p.selectionText.trim()) {
     const q = p.selectionText.trim();
     it.push({ icon: 'copy', label: 'Copy', k: 'Ctrl+C', run: A('copy') },
+      ...(t && p.clipToken ? [{ icon: 'bookmark', label: 'Save to Canvas Clips', run: () => canvasClips.capture(p) }] : []),
       { icon: 'search', label: `Search for “${short(q)}”`, run: () => createTab(resolveInput(q), { afterActive: true, incognito: p.incognito, google: p.google }) }, '-');
   }
   if (p.canBack) it.push({ icon: 'back', label: 'Back', k: 'Alt+←', run: A('back') });
