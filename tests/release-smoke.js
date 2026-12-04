@@ -95,6 +95,10 @@ async function probe(existing) {
     }
     assert.ok(ready, 'Nexio chrome must finish startup');
     assert.equal(await evaluate('Boolean(window.releaseSmokeAutomationRan)'), false, 'Packaged Nexio must ignore test automation');
+    if (process.env.NEXIO_EXPECT_ERROR_REPORTING === 'true') {
+      assert.equal(await evaluate('(async () => (await api.info()).errorReportingAvailable)()'), true,
+        'The packaged build must include an error-report receiver');
+    }
     const expectedUpdate = process.env.NEXIO_EXPECT_UPDATE;
     if (!existing && expectedUpdate) {
       const update = await evaluate('api.checkUpdate()', 20000);

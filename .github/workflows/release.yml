@@ -95,7 +95,13 @@ jobs:
       - name: Embed the error reporting receiver address
         env:
           NEXIO_ERROR_REPORT_URL: ${{ vars.NEXIO_ERROR_REPORT_URL }}
-        run: node build/embed-error-reporting-endpoint.js
+        run: |
+          if [ "${{ github.ref_type }}" = tag ] && [ -z "$NEXIO_ERROR_REPORT_URL" ]; then
+            echo 'NEXIO_ERROR_REPORT_URL is required for Linux releases.' >&2
+            exit 1
+          fi
+          node build/embed-error-reporting-endpoint.js
+      - run: node --test tests/error-reporting.test.js
       - run: npm run dist:linux
       - name: Install desktop test tools
         if: inputs.package_only != true
@@ -104,6 +110,8 @@ jobs:
           sudo apt-get install -y xvfb xauth libgtk-3-0 libnss3 libgbm1
       - name: Smoke-test the tarball under X11
         if: inputs.package_only != true
+        env:
+          NEXIO_EXPECT_ERROR_REPORTING: ${{ github.ref_type == 'tag' }}
         run: |
           smoke="$(mktemp -d)"
           tar -xzf dist/Nexio-*.tar.gz -C "$smoke"

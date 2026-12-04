@@ -187,13 +187,18 @@ const SOFTWARE_RENDERING = IS_LINUX && settings().softwareRendering === true;
 function diagnosticDisplayBackend() {
   if (settings().softwareRendering === true || app.commandLine.hasSwitch('disable-gpu')) return 'software';
   const selected = app.commandLine.getSwitchValue('ozone-platform');
-  return ['x11', 'wayland'].includes(selected) ? selected : 'auto';
+  if (['x11', 'wayland'].includes(selected)) return selected;
+  if (linuxWaylandSession) return 'wayland';
+  return linuxDisplays.x11 ? 'x11' : 'auto';
 }
 if (SOFTWARE_RENDERING) app.disableHardwareAcceleration();
 const linuxDisplays = { x11: !!process.env.DISPLAY, wayland: !!process.env.WAYLAND_DISPLAY };
+const linuxWaylandSession = process.env.XDG_SESSION_TYPE === 'wayland' ||
+  (!process.env.XDG_SESSION_TYPE && linuxDisplays.wayland);
 if (IS_LINUX && !app.commandLine.hasSwitch('ozone-platform')) {
   const backend = settings().linuxDisplayBackend;
   if (Object.hasOwn(linuxDisplays, backend) && linuxDisplays[backend]) app.commandLine.appendSwitch('ozone-platform', backend);
+  else if (!process.env.XDG_SESSION_TYPE && linuxWaylandSession) app.commandLine.appendSwitch('ozone-platform', 'wayland');
 }
 let gpuInfoReady = false;
 app.on('gpu-info-update', () => { gpuInfoReady = true; });
@@ -336,7 +341,7 @@ function showShell(w, focus = false) {
   };
   const ozone = app.commandLine.getSwitchValue('ozone-platform');
   const wayland = IS_LINUX && (ozone === 'wayland' ||
-    ((!ozone || ozone === 'auto') && process.env.XDG_SESSION_TYPE === 'wayland'));
+    ((!ozone || ozone === 'auto') && linuxWaylandSession));
   w.once('ready-to-show', show);
   // A Wayland compositor may wait for a mapped surface before sending its first frame.
   if (wayland) w.webContents.once('did-finish-load', show);

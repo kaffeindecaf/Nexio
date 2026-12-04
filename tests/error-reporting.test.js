@@ -68,6 +68,36 @@ test('macOS and Linux accept renderer and graphics errors with fixed fields', as
   assert.doesNotMatch(JSON.stringify(accepted), /192\.0\.2\.1|private/);
 });
 
+test('Linux failures queued offline reach the receiver after restart, then opt-out stops reporting', async t => {
+  const { default: worker } = await import('../error-receiver/worker.mjs');
+  const received = [];
+  let enabled = true;
+  const { create, file } = fixture(t, {
+    metadata: () => ({ ...metadata, platform: 'linux', osVersion: '6.12', backend: 'wayland' }),
+    enabled: () => enabled,
+    fetchReport: (endpoint, options) => worker.fetch(new Request(endpoint, options),
+      { ERRORS: { writeDataPoint: point => received.push(point) } })
+  });
+  const offline = create({ maySend: () => false });
+  offline.record('renderer-crash', 'oom');
+  offline.record('desktop-integration-failure', 'default-browser-registration');
+  assert.equal(received.length, 0);
+
+  const online = create();
+  online.load();
+  await online.flush();
+  assert.deepEqual(received, [{
+    indexes: ['renderer-crash'], blobs: ['oom', 'linux', '2.10.0', '6.12', 'x64', 'wayland']
+  }]);
+
+  enabled = false;
+  online.refreshPreference();
+  online.record('keyring-failure', 'secure-storage-unavailable');
+  await online.flush();
+  assert.equal(received.length, 1);
+  assert.equal(fs.existsSync(file), false);
+});
+
 test('disabling reporting aborts uploads and removes pending reports', async t => {
   let enabled = true;
   let signal;

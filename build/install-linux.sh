@@ -1,7 +1,16 @@
 #!/bin/sh
 set -eu
 
-fail() { printf 'Nexio: %s\n' "$*" >&2; exit 1; }
+color=no
+if [ -t 2 ] && [ "${TERM:-dumb}" != dumb ] && [ -z "${NO_COLOR:-}" ]; then color=yes; fi
+
+status() {
+    if [ "$color" = yes ]; then printf '\033[1;36m%s\033[0m  %s\n' "$1" "$2" >&2
+    else printf '%s  %s\n' "$1" "$2" >&2
+    fi
+}
+
+fail() { status 'Nexio error' "$*"; exit 1; }
 
 launch=yes
 dependencies=no
@@ -72,7 +81,7 @@ trap 'exit 1' HUP INT TERM
 stage=$(mktemp -d "$root/.stage.XXXXXXXX")
 (umask 077; mkdir -- "$stage/gpg")
 
-printf 'Verifying Nexio %s…\n' "${tag#v}"
+status '[1/4]' "Verifying Nexio ${tag#v} release metadata"
 fetch -L -o "$stage/key.asc" "$key_url"
 key_info=$(gpg --no-options --batch --homedir "$stage/gpg" --with-colons --show-keys "$stage/key.asc")
 primary_keys=$(printf '%s\n' "$key_info" | awk -F: '$1=="pub"{primary=1; next} $1=="fpr" && primary {print $10; primary=0}')
@@ -87,14 +96,20 @@ case "$digest" in *[!0-9a-f]*|'') fail 'The signed checksums do not identify the
 [ "${#digest}" -eq 64 ] || fail 'The signed archive checksum has the wrong length.'
 destination="$root/releases/$tag-$digest"
 if [ ! -x "$destination/nexio" ] || [ ! -f "$destination/linux-desktop.sh" ]; then
-    printf 'Downloading %s…\n' "$asset"
-    fetch -L -o "$stage/$asset" "$release/$asset"
+    status '[2/4]' "Downloading $asset"
+    if [ -t 2 ]; then
+        fetch --no-silent --progress-bar -L -o "$stage/$asset" "$release/$asset"
+    else
+        fetch -L -o "$stage/$asset" "$release/$asset"
+    fi
     (cd -- "$stage" && printf '%s *%s\n' "$digest" "$asset" | sha256sum --check --strict)
     mkdir -- "$stage/extracted"
     tar -xzf "$stage/$asset" --no-same-owner --no-same-permissions -C "$stage/extracted"
     helper=$(find "$stage/extracted" -maxdepth 2 -type f -name linux-desktop.sh -print)
     [ -f "$helper" ] && [ -x "$(dirname -- "$helper")/nexio" ] || fail 'The Linux archive has an unexpected layout.'
     mv -T -- "$(dirname -- "$helper")" "$destination"
+else
+    status '[2/4]' 'Using the installed package'
 fi
 
 if command -v ldd >/dev/null 2>&1; then
@@ -102,6 +117,7 @@ if command -v ldd >/dev/null 2>&1; then
     [ -z "$missing" ] || fail "Missing runtime libraries: $missing. Rerun with --install-deps or use your package manager."
 fi
 
+status '[3/4]' 'Registering the desktop and terminal launchers'
 cat > "$stage/launcher" <<'LAUNCHER'
 #!/bin/sh
 set -eu
@@ -122,7 +138,8 @@ mkdir -p -- "$bin"
 if [ ! -e "$bin/nexio" ] && [ ! -L "$bin/nexio" ]; then
     ln -s -- "$root/nexio" "$bin/nexio"
 fi
-printf 'Nexio %s installed. Launcher: %s\n' "${tag#v}" "$root/nexio"
+status '[4/4]' "Nexio ${tag#v} is ready"
+printf 'Launcher: %s\n' "$root/nexio"
 
 if [ "$launch" = yes ] && { [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; }; then
     nohup "$root/nexio" </dev/null >"$root/launch.log" 2>&1 &
