@@ -1,0 +1,42 @@
+name: Debian installer checks
+
+on:
+  push:
+    paths: ['build/install-linux.sh', 'build/linux-desktop.sh', 'tests/linux-installer.sh', '.github/workflows/debian-installer.yml']
+  pull_request:
+    paths: ['build/install-linux.sh', 'build/linux-desktop.sh', 'tests/linux-installer.sh', '.github/workflows/debian-installer.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['12', '13']
+    runs-on: ubuntu-24.04
+    container: debian:${{ matrix.version }}
+    steps:
+      - run: |
+          apt-get update
+          gtk=libgtk-3-0
+          audio=libasound2
+          if [ "${{ matrix.version }}" = 13 ]; then
+            gtk=libgtk-3-0t64
+            audio=libasound2t64
+          fi
+          apt-get install -y --no-install-recommends ca-certificates curl gnupg git passwd \
+            xdg-utils "$gtk" "$audio" libnss3 libgbm1 libxss1
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Check signature handling and the desktop launcher
+        run: |
+          useradd --create-home installer-test
+          runuser -u installer-test -- sh tests/linux-installer.sh
+      - name: Install the latest signed Nexio release
+        run: |
+          runuser -u installer-test -- sh build/install-linux.sh --no-launch
+          test -x /home/installer-test/.local/share/nexio-install/current/nexio
+          grep -q '^Exec=' /home/installer-test/.local/share/applications/nexio.desktop
