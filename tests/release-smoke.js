@@ -11,7 +11,10 @@ const { setTimeout: delay } = require('node:timers/promises');
 
 const executable = path.resolve(process.argv[2]);
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'nexio-release-'));
-const profile = path.join(temp, 'profile');
+const expectReporting = process.env.NEXIO_EXPECT_ERROR_REPORTING === 'true';
+// An explicit user-data-dir opts out of uploads. Isolate the normal Linux profile via XDG instead.
+const configHome = expectReporting && process.platform === 'linux' ? path.join(temp, 'config') : null;
+const profile = configHome ? path.join(configHome, 'Nexio') : path.join(temp, 'profile');
 const testProfile = path.join(temp, 'ignored-profile');
 const shots = path.join(temp, 'ignored-shots');
 
@@ -25,11 +28,13 @@ async function availablePort() {
 
 async function probe(existing) {
   const port = await availablePort();
-  const child = spawn(executable, [...process.argv.slice(3), '--user-data-dir=' + profile,
+  const profileArgs = configHome ? [] : ['--user-data-dir=' + profile];
+  const child = spawn(executable, [...process.argv.slice(3), ...profileArgs,
     '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=' + port], {
     stdio: ['ignore', 'pipe', 'pipe'],
     env: {
       ...process.env,
+      ...(configHome ? { XDG_CONFIG_HOME: configHome } : {}),
       EMI_PROFILE: testProfile,
       EMI_DEBUG: '1',
       EMI_SHOTS: shots,
@@ -95,7 +100,7 @@ async function probe(existing) {
     }
     assert.ok(ready, 'Nexio chrome must finish startup');
     assert.equal(await evaluate('Boolean(window.releaseSmokeAutomationRan)'), false, 'Packaged Nexio must ignore test automation');
-    if (process.env.NEXIO_EXPECT_ERROR_REPORTING === 'true') {
+    if (expectReporting) {
       assert.equal(await evaluate('(async () => (await api.info()).errorReportingAvailable)()'), true,
         'The packaged build must include an error-report receiver');
     }
@@ -183,7 +188,7 @@ async function probe(existing) {
 
 (async () => {
   try {
-    fs.mkdirSync(profile);
+    fs.mkdirSync(profile, { recursive: true });
     await probe(false);
     await probe(true);
     console.log('Nexio started with a clean and an existing profile. Library, Site Graph, Notepad, and error reporting preference passed.');

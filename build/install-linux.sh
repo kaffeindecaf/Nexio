@@ -27,6 +27,7 @@ done
 command -v curl >/dev/null 2>&1 || fail 'Install curl with your package manager and try again.'
 
 if [ "$dependencies" = yes ]; then
+    status 'Setup' 'Checking system packages'
     [ -r /etc/os-release ] || fail 'Install the runtime dependencies with your distribution’s package manager.'
     . /etc/os-release
     case " ${ID:-} ${ID_LIKE:-} " in
@@ -80,16 +81,26 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 stage=$(mktemp -d "$root/.stage.XXXXXXXX")
 (umask 077; mkdir -- "$stage/gpg")
+release_gpg() { gpg --no-options --batch --homedir "$stage/gpg" "$@"; }
 
 status '[1/4]' "Verifying Nexio ${tag#v} release metadata"
 fetch -L -o "$stage/key.asc" "$key_url"
-key_info=$(gpg --no-options --batch --homedir "$stage/gpg" --with-colons --show-keys "$stage/key.asc")
+if ! key_info=$(release_gpg --with-colons --show-keys "$stage/key.asc" 2>"$stage/gpg.log"); then
+    cat "$stage/gpg.log" >&2
+    fail 'Could not read the release key.'
+fi
 primary_keys=$(printf '%s\n' "$key_info" | awk -F: '$1=="pub"{primary=1; next} $1=="fpr" && primary {print $10; primary=0}')
 [ "$primary_keys" = "$fingerprint" ] || fail 'The release key fingerprint does not match.'
-gpg --no-options --batch --homedir "$stage/gpg" --quiet --import "$stage/key.asc"
+if ! release_gpg --quiet --import "$stage/key.asc" 2>"$stage/gpg.log"; then
+    cat "$stage/gpg.log" >&2
+    fail 'Could not import the release key.'
+fi
 fetch -L -o "$stage/SHA256SUMS" "$release/SHA256SUMS"
 fetch -L -o "$stage/SHA256SUMS.asc" "$release/SHA256SUMS.asc"
-gpg --no-options --batch --homedir "$stage/gpg" --verify "$stage/SHA256SUMS.asc" "$stage/SHA256SUMS"
+if ! release_gpg --verify "$stage/SHA256SUMS.asc" "$stage/SHA256SUMS" 2>"$stage/gpg.log"; then
+    cat "$stage/gpg.log" >&2
+    fail 'The release checksum signature is invalid.'
+fi
 
 digest=$(awk -v asset="$asset" '$2 == asset {print $1}' "$stage/SHA256SUMS")
 case "$digest" in *[!0-9a-f]*|'') fail 'The signed checksums do not identify the Linux archive.' ;; esac

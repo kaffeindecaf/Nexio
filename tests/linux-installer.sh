@@ -58,6 +58,11 @@ sed "s/^fingerprint=.*/fingerprint=$fingerprint/" build/install-linux.sh > "$tem
 # Production rejects packages signed by the fixture key.
 if sh build/install-linux.sh --no-launch > "$temp/rejected" 2>&1; then exit 1; fi
 grep -q 'fingerprint does not match' "$temp/rejected" || { cat "$temp/rejected"; exit 1; }
+cp "$NEXIO_INSTALL_FIXTURE/SHA256SUMS" "$temp/good-sums"
+printf 'tampered\n' >> "$NEXIO_INSTALL_FIXTURE/SHA256SUMS"
+if sh "$temp/installer" --no-launch > "$temp/rejected" 2>&1; then exit 1; fi
+grep -q 'checksum signature is invalid' "$temp/rejected" || { cat "$temp/rejected"; exit 1; }
+mv "$temp/good-sums" "$NEXIO_INSTALL_FIXTURE/SHA256SUMS"
 archive="$NEXIO_INSTALL_FIXTURE/Nexio-9.9.9.tar.gz"
 cp "$archive" "$temp/good.tar.gz"
 printf 'tampered\n' >> "$archive"
