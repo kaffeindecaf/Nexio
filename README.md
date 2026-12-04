@@ -29,6 +29,8 @@ Choose a package from [GitHub Releases](https://github.com/kaffeindecaf/Nexio/re
 | macOS 26 on Intel or Apple Silicon, macOS 27 on Apple Silicon | `Nexio-<version>-mac.dmg` |
 | Linux, x64 | `Nexio-<version>.AppImage` or `Nexio-<version>.tar.gz` |
 
+On Linux, use the [terminal installer](docs/linux.md#install-from-a-terminal) to download and verify the latest release and add Nexio to your desktop launcher.
+
 On Windows, choose **Only for me** for a per-user installation or **For all users** for a shared installation that requires administrator access. For an unattended per-user install, run `Nexio-Setup.exe /S /currentuser`.
 
 On Windows 10, enable **Light glass (Windows 10)** under **Settings → Appearance → Glass** for a soft, static backdrop based on your desktop wallpaper. It starts off and pauses in Extreme mode or with a custom background covering Nexio.

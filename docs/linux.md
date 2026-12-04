@@ -19,7 +19,7 @@ Run the same command again to upgrade. When Nexio is already running, close and 
 
 ## Hyprland, dwm, and other desktops
 
-- **Hyprland and Sway** use native Wayland. Launch Nexio from your launcher or bind `~/.local/bin/nexio` in your compositor. For screen sharing, run the session’s XDG Desktop Portal backend and PipeWire. Hyprland documents its [portal and screen sharing setup](https://wiki.hypr.land/Hypr-Ecosystem/xdg-desktop-portal-hyprland/).
+- **Hyprland and Sway** use native Wayland. Launch Nexio from your launcher or bind `~/.local/bin/nexio` in your compositor. For screen sharing, run the session’s XDG Desktop Portal backend and PipeWire. Hyprland documents its [portal and screen sharing setup](https://wiki.hypr.land/useful-utilities/screen-sharing/).
 - **dwm and other X11 window managers** can run `~/.local/bin/nexio` directly. Put `$HOME/.local/bin` on your session’s `PATH` to launch it by name from dmenu.
 - **GNOME, Plasma, and Xfce** can use the registered desktop launcher. Use the desktop’s default application settings to make Nexio your browser.
 
