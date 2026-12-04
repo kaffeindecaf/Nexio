@@ -1,7 +1,7 @@
 {
   "name": "nexio",
   "productName": "Nexio",
-  "version": "2.11.1",
+  "version": "2.11.2",
   "description": "Nexio",
   "main": "main.js",
   "author": "emilio p",
@@ -86,7 +86,10 @@
       "artifactName": "Nexio-${version}.${ext}",
       "synopsis": "Nexio web browser",
       "mimeTypes": ["x-scheme-handler/http", "x-scheme-handler/https", "application/pdf"],
-      "extraFiles": [{"from": "build/linux-desktop.sh", "to": "linux-desktop.sh"}]
+      "extraFiles": [
+        {"from": "build/linux-desktop.sh", "to": "linux-desktop.sh"},
+        {"from": "build/icon.png", "to": "nexio-desktop-icon.png"}
+      ]
     },
     "electronFuses": {
       "runAsNode": false,

@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
-const { app, BrowserWindow, dialog, safeStorage, session, shell } = require('electron');
+const { app, BrowserWindow, dialog, safeStorage, session, shell, webContents } = require('electron');
 const { setTimeout: wait } = require('node:timers/promises');
 const os = require('node:os');
 const path = require('node:path');
@@ -32,10 +32,125 @@ function shellWindow(other) {
     window.webContents.getURL().endsWith('/src/index.html') && !window.webContents.isLoading());
 }
 
+async function checkPasskey(guest) {
+  guest.debugger.attach('1.3');
+  try {
+    await guest.debugger.sendCommand('WebAuthn.enable');
+    await guest.debugger.sendCommand('WebAuthn.addVirtualAuthenticator', { options: {
+      protocol: 'ctap2', transport: 'usb', hasResidentKey: true, hasUserVerification: true,
+      isUserVerified: true, automaticPresenceSimulation: true
+    } });
+    const signedIn = await guest.executeJavaScript(`(async () => {
+      const challenge = () => crypto.getRandomValues(new Uint8Array(32));
+      const allowed = await navigator.credentials.create({ publicKey: {
+        challenge: challenge(), rp: { id: 'localhost', name: 'Local test site' },
+        user: { id: new Uint8Array([1]), name: 'local-user', displayName: 'Local User' },
+        pubKeyCredParams: [{ type: 'public-key', alg: -7 }], timeout: 5000,
+        authenticatorSelection: { residentKey: 'required', userVerification: 'required' }
+      } });
+      const assertion = await navigator.credentials.get({ publicKey: {
+        challenge: challenge(), rpId: 'localhost', timeout: 5000, userVerification: 'required',
+        allowCredentials: [{ type: 'public-key', id: allowed.rawId }]
+      } });
+      return assertion.id === allowed.id && assertion.response.signature.byteLength > 0;
+    })()`, true);
+    assert.equal(signedIn, true, 'An enrolled passkey must sign the site’s authentication challenge');
+  } finally {
+    guest.debugger.detach();
+  }
+}
+
 app.whenReady().then(async () => {
   const first = await eventually(() => shellWindow());
   await eventually(() => inShell(first, () => typeof S !== 'undefined' && !!S.settings && !!active));
+  const savedExternalOpen = shell.openExternal;
+  const savedDefaultCheck = app.isDefaultProtocolClient;
+  const savedProtocolName = app.getApplicationNameForProtocol;
+  const savedSend = first.webContents.send;
+  const openedGooglePages = [];
+  const openedGoogleTabs = [];
+  try {
+    app.isDefaultProtocolClient = () => false;
+    app.getApplicationNameForProtocol = () => 'Chrome';
+    shell.openExternal = async url => { openedGooglePages.push(url); };
+    first.webContents.send = function (channel, ...args) {
+      if (channel === 'open-tab') openedGoogleTabs.push(...args);
+      else savedSend.call(this, channel, ...args);
+    };
+    assert.equal(await inShell(first, () => api.googleOpen('signin')), true);
+    assert.equal(await inShell(first, () => api.googleOpen('gmail')), true);
+    assert.equal(await inShell(first, () => api.googleOpen('youtube')), true);
+    assert.equal(await inShell(first, () => api.googleOpen('youtube-external')), true);
+    assert.equal(await inShell(first, () => api.googleOpen('https://example.invalid/')), false);
+    try {
+      await inShell(first, () => api.setProxy({ enabled: true, mode: 'http', host: '127.0.0.1', port: 9 }));
+      assert.match((await inShell(first, () => api.googleOpen('signin'))).error, /Nexio proxy/);
+    } finally {
+      await inShell(first, () => api.setProxy({ enabled: false }));
+    }
+    assert.deepEqual(openedGooglePages, ['https://accounts.google.com/ServiceLogin', 'https://mail.google.com/', 'https://www.youtube.com/']);
+    assert.deepEqual(openedGoogleTabs, [{ url: 'https://www.youtube.com/' }]);
+    assert.equal(await inShell(first, () => tabs.some(tab => tab.google)), false);
+    shell.openExternal = async () => { throw new Error('No external browser'); };
+    assert.match((await inShell(first, () => api.googleOpen('signin'))).error, /supported browser/);
+  } finally {
+    shell.openExternal = savedExternalOpen;
+    app.isDefaultProtocolClient = savedDefaultCheck;
+    app.getApplicationNameForProtocol = savedProtocolName;
+    first.webContents.send = savedSend;
+  }
   const origin = 'http://127.0.0.1:47123';
+  const identityProvider = 'http://localhost:47123';
+  await inShell(first, url => { window.fixtureLogin = createTab(url); }, origin + '/login');
+  await eventually(() => inShell(first, () => fixtureLogin.ready && !fixtureLogin.loading));
+  const popupOpened = await inShell(first, callbackOrigin => fixtureLogin.view.executeJavaScript(`(() => {
+    window.addEventListener('message', event => {
+      if (event.origin === ${JSON.stringify(callbackOrigin)} && event.data === 'login-complete') document.title = 'Login popup completed';
+    });
+    return !!window.open('', 'account-login');
+  })()`, true), identityProvider);
+  assert.equal(popupOpened, true, 'The login page needs a window handle for the popup');
+  await inShell(first, callbackUrl => fixtureLogin.view.executeJavaScript(
+    `void window.open(${JSON.stringify(callbackUrl)}, 'account-login')`, true), identityProvider + '/login-popup-callback');
+  await eventually(() => inShell(first, () => fixtureLogin.title === 'Login popup completed'));
+  await inShell(first, () => fixtureLogin.view.executeJavaScript(`(() => {
+    document.body.insertAdjacentHTML('beforeend', '<form id="popup-form" action="/login-form-callback" method="post" target="_blank"><input name="ticket" value="test-ticket"></form>');
+    document.getElementById('popup-form').submit();
+  })()`, true));
+  const loginResult = await eventually(() => BrowserWindow.getAllWindows().find(w => w.webContents.getTitle() === 'Login submitted'));
+  loginResult.close();
+  assert.equal(await inShell(first, () => fixtureLogin.view.executeJavaScript(
+    "fetch('/http-login/subresource').then(response => response.status)")), 401);
+  assert.equal(await inShell(first, () => !!httpLoginDialog), false);
+  const passkeyUrl = identityProvider + '/login';
+  await inShell(first, url => { navigate(fixtureLogin, url); }, passkeyUrl);
+  const passkeyGuestId = await eventually(() => inShell(first, url =>
+    fixtureLogin.ready && !fixtureLogin.loading && fixtureLogin.view.getURL() === url && fixtureLogin.view.getWebContentsId(), passkeyUrl));
+  await checkPasskey(webContents.fromId(passkeyGuestId));
+  await inShell(first, () => { closeTab(fixtureLogin); });
+
+  await inShell(first, url => { window.httpLoginTab = createTab(url); }, origin + '/http-login/account');
+  await eventually(() => inShell(first, () => !!$('dialog.http-login[open]')));
+  assert.equal(await inShell(first, () => $('.http-login-origin').textContent), origin);
+  await inShell(first, () => {
+    $('#http-login-user').value = 'local-user';
+    $('#http-login-password').value = 'wrong-password';
+    $('.http-login form').requestSubmit();
+  });
+  await eventually(() => inShell(first, () => $('.http-login')?.textContent.includes('previous credentials')));
+  await inShell(first, () => {
+    $('#http-login-user').value = 'local-user';
+    $('#http-login-password').value = 'local-password';
+    $('.http-login form').requestSubmit();
+  });
+  await eventually(() => inShell(first, () => httpLoginTab.title === 'HTTP login complete' && !$('.http-login')));
+  assert.equal(await inShell(first, () => api.clearData('logins')), true);
+  await inShell(first, () => { httpLoginTab.view.reload(); });
+  await eventually(() => inShell(first, () => !!$('dialog.http-login[open]')));
+  await inShell(first, () => $('.http-login button[type=button]').click());
+  await eventually(() => inShell(first, () => httpLoginTab.title === 'HTTP login required' && !$('.http-login')));
+  await inShell(first, () => { closeTab(httpLoginTab); });
+
   await inShell(first, url => { window.fixtureGoogle = createTab(url, { google: true }); }, origin + '/login');
   const guest = await eventually(() => inShell(first, () =>
     window.fixtureGoogle?.ready && window.fixtureGoogle.view.getWebContentsId()));
@@ -147,6 +262,13 @@ app.whenReady().then(async () => {
   await eventually(() => inShell(privateWindow, url => active.ready && !active.loading && active.view.getURL() === url, privateUrl));
   assert.equal(await inShell(privateWindow, () => active.view.getAttribute('partition')), 'emi-incognito');
   assert.equal(await inShell(privateWindow, () => api.googleOpen('signin')), false);
+  await inShell(privateWindow, url => { window.privateLoginTab = createTab(url); }, origin + '/http-login/account');
+  const privateLoginId = await eventually(() => inShell(privateWindow, () => httpLoginDialog?.id));
+  assert.equal(await inShell(first, id => api.answerHttpLogin(id, 'local-user', 'local-password'), privateLoginId), false);
+  await inShell(privateWindow, url => { navigate(privateLoginTab, url); }, origin + '/done');
+  await eventually(() => inShell(privateWindow, () => privateLoginTab.title === 'Welcome' && !httpLoginDialog));
+  assert.equal(await inShell(privateWindow, id => api.answerHttpLogin(id, 'local-user', 'local-password'), privateLoginId), false);
+  await inShell(privateWindow, () => { closeTab(privateLoginTab); });
   await inShell(privateWindow, title => active.view.executeJavaScript(
     `document.title = ${JSON.stringify(title)}; localStorage.setItem('private-account', 'signed-in'); document.cookie = 'private_account=signed-in'`), privateTitle);
   await eventually(() => inShell(privateWindow, title => active.title === title, privateTitle));

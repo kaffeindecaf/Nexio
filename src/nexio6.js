@@ -190,7 +190,7 @@ document.addEventListener('dragend', async e => {
   const el = e.target && e.target.closest && e.target.closest('#tabs .tab');
   if (!el) return;
   const t = tabs.find(x => x.el === el);
-  if (!t) return;
+  if (!t || t.tabDropHandled) return;
   let p;
   try { p = await api.cursor(); } catch { return; }
   const pad = 30;
@@ -206,10 +206,16 @@ api.on('store-sync', d => {
   const { key, value } = d;
   if (key === 'settings' && value) {
     const theme = S.settings.theme;
+    const restoreTabs = S.settings.restoreTabs;
     S.settings = deepMerge(clone(DEFAULT_SETTINGS), value);
     applySettings();
     if (typeof nxApplyVTabs === 'function') nxApplyVTabs();
     if (active && active.internal && (theme !== S.settings.theme || active.internal !== 'settings')) renderInternal(active.internal);
+    if (restoreTabs !== S.settings.restoreTabs) {
+      const toggle = $('[data-key="restoreTabs"]');
+      if (toggle) toggle.checked = S.settings.restoreTabs;
+      if (S.settings.restoreTabs) saveSession();
+    }
   } else if (key === 'bookmarks') { loadBookmarkLibrary(value); renderBookmarksBar(); updateNav(); refreshBookmarkLibrary(); }
   else if (key === 'history' && Array.isArray(value)) S.history = value;
 });
@@ -351,114 +357,6 @@ createTab = function (url, o = {}) {
   return t;
 };
 
-/* ------------------------------------------------------------ first-run feature tour
-   A non-modal guided panel that shows off the Nexio-only features and lets you
-   actually try each one live (Try it fires the real action). Runs once after setup,
-   and can be replayed from the command palette. */
-function nxFirstRunTour(onDone) {
-  if ($('#first-run-tour')) return;
-  const s = S.settings;
-  const feat = (ic, title, key, body, tryObj) => ({ kind: 'feature', ic, title, key, body, try: tryObj });
-  const steps = [
-    {
-      kind: 'hero', render: () => `<div class="nxt-logo">${logoSvg()}</div>
-        <h2>Welcome to Nexio</h2>
-        <p>You’re all set up. Here are the things Nexio does that your old browser didn’t — hit <b>Try&nbsp;it</b> on any of them and watch it happen.</p>`
-    },
-    feat('network', 'Site graph', 'Ctrl+Alt+G',
-      'Every page you open joins a live map that shows how the sites you browse link together — perfect for retracing your steps out of a rabbit hole.',
-      { label: 'Open the graph', run: () => nxToggleSiteGraph() }),
-    feat('command', 'Command palette', 'Ctrl+Shift+P',
-      'One box for everything: jump to a tab, flip a setting, or run any action just by typing its name. The fastest way around Nexio.',
-      { label: 'Open the palette', run: () => openPalette() }),
-    feat('bookmark', 'A real bookmarks library', 'Ctrl+Shift+O',
-      'Folders, drag-and-drop and instant search — not a cramped little dropdown. Press <kbd class="k">Ctrl+D</kbd> any time to save the page you’re on.',
-      { label: 'Open bookmarks', run: () => openBookmarkLibrary() }),
-    feat('palette', 'Themes that restyle everything', 'Ctrl+Shift+→',
-      'Dozens of themes, each with its own animated new-tab page. Cycle through them and the whole browser changes instantly.',
-      { label: 'Next theme', keep: true, run: () => cycleTheme(1) }),
-    feat('sidebar', 'Apps in the sidebar', '',
-      'Dock ChatGPT, WhatsApp, Discord and a notepad beside any page, so you never lose your place switching tabs.',
-      { label: 'Show the sidebar', run: () => { s.sidebar = true; saveSettings(); if (typeof nxRenderSidebar === 'function') nxRenderSidebar(); } }),
-    feat('shieldcheck', 'Built-in proxy & Tor', '',
-      'Route your traffic through a proxy or the Tor network straight from the toolbar — no extension, no account, no setup.',
-      { label: 'Open browser proxy', run: () => vpnPopover() }),
-    feat('target', 'Focus sessions', 'Ctrl+Shift+F',
-      'Block the sites that eat your time for a set timer, for when you actually need to get something done.',
-      { label: 'Start one', run: () => nxFocusMenu() })
-  ];
-  if (s.slop) steps.push({
-    kind: 'feature', ic: 'smile', img: 'assets/slop/deadpan.png', title: 'Meet slop', key: '',
-    body: 'You turned on slop — a cat who wanders around, reacts to the sites you visit and keeps you company. Click him to pet, double-click to make him dance. He’ll say hi in a moment.'
-  });
-  steps.push({
-    kind: 'hero', render: () => `<div class="nxt-done">${icon('check')}</div>
-      <h2>That’s the tour${s.userName ? ', ' + esc(s.userName) : ''}</h2>
-      <p>Replay it any time — open the command palette (<kbd class="k">Ctrl+Shift+P</kbd>) and search for <b>tour</b>.</p>`
-  });
-
-  const nFeat = steps.filter(x => x.kind === 'feature').length;
-  let i = 0, closed = false;
-  const w = document.createElement('div');
-  w.id = 'first-run-tour';
-  w.className = 'nx-tour';
-  w.setAttribute('role', 'dialog');
-  w.setAttribute('aria-label', 'Nexio feature tour');
-  w.innerHTML = `<div class="nxt-card" role="document">
-      <button class="nxt-x" aria-label="Close tour">${icon('x')}</button>
-      <div class="nxt-head"><span class="nxt-eyebrow"></span><div class="nxt-dots"></div></div>
-      <div class="nxt-stage"></div>
-      <div class="nxt-foot"><button class="btn nxt-skip">Skip tour</button>
-        <div class="nxt-adv"><button class="btn nxt-try"></button><button class="btn primary nxt-next"></button></div></div>
-    </div>`;
-  document.body.appendChild(w);
-  const stage = $('.nxt-stage', w), dots = $('.nxt-dots', w);
-  dots.innerHTML = steps.map((_, k) => `<button class="nxt-dot" data-k="${k}" aria-label="Step ${k + 1}"></button>`).join('');
-
-  const done = () => {
-    if (closed) return; closed = true;
-    w._close = null;
-    w.classList.add('out');
-    setTimeout(() => w.remove(), dur(260) + 30);
-    if (typeof onDone === 'function') onDone();
-  };
-  w._close = done;
-
-  const show = dir => {
-    const st = steps[i];
-    stage.classList.remove('in-l', 'in-r'); void stage.offsetWidth;
-    if (st.kind === 'hero') stage.innerHTML = `<div class="nxt-hero">${st.render()}</div>`;
-    else {
-      const badge = st.img ? `<img src="${st.img}" alt="">` : icon(st.ic);
-      stage.innerHTML = `<div class="nxt-feature"><div class="nxt-badge">${badge}</div>
-        <div class="nxt-text"><h3>${esc(st.title)}${st.key ? `<kbd class="k">${st.key}</kbd>` : ''}</h3><p>${st.body}</p></div></div>`;
-    }
-    stage.classList.add(dir < 0 ? 'in-l' : 'in-r');
-    hydrateIcons(stage);
-    w.dataset.step = i;
-    const fIdx = steps.slice(0, i + 1).filter(x => x.kind === 'feature').length;
-    $('.nxt-eyebrow', w).textContent = st.kind === 'hero' ? 'Nexio tour' : `Feature ${fIdx} of ${nFeat}`;
-    $$('.nxt-dot', dots).forEach((d, k) => { d.classList.toggle('on', k === i); d.classList.toggle('done', k < i); });
-    const tryBtn = $('.nxt-try', w), last = i === steps.length - 1;
-    if (st.try) { tryBtn.style.display = ''; tryBtn.classList.remove('tried'); tryBtn.innerHTML = `${icon('sparkle')}<span>${st.try.label}</span>`; }
-    else tryBtn.style.display = 'none';
-    $('.nxt-next', w).textContent = last ? 'Start browsing' : i === 0 ? 'Show me around' : 'Next';
-    $('.nxt-skip', w).style.display = last ? 'none' : '';
-  };
-
-  $('.nxt-x', w).onclick = done;
-  $('.nxt-skip', w).onclick = done;
-  $('.nxt-next', w).onclick = () => { if (i >= steps.length - 1) return done(); i++; show(1); };
-  $('.nxt-try', w).onclick = () => {
-    const st = steps[i]; if (!st.try) return;
-    try { st.try.run(); } catch (e) { }
-    if (!st.try.keep) { const b = $('.nxt-try', w); b.classList.add('tried'); b.innerHTML = `${icon('check')}<span>Nice</span>`; }
-  };
-  $$('.nxt-dot', dots).forEach(d => d.onclick = () => { const k = +d.dataset.k; if (k !== i) { const dir = k < i ? -1 : 1; i = k; show(dir); } });
-  w.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); done(); } });
-  requestAnimationFrame(() => { w.classList.add('show'); show(1); setTimeout(() => $('.nxt-next', w).focus(), dur(260)); });
-}
-
 nxOnboarding = function () {
   if ($('#onb')) return;
   let sources;
@@ -473,7 +371,7 @@ nxOnboarding = function () {
   const STEPS = ['Welcome', 'Theme', 'About you', 'Import', 'Features', 'Default browser', 'Done'];
   const mock = () => `<div class="onb-mock"><div class="mk-top"><span class="mk-logo">${logoSvg()}</span><span class="mk-tab on"><i></i>New tab</span><span class="mk-tab"><i></i>Music</span><span class="mk-tab"><i></i>Docs</span></div>
     <div class="mk-bar"><span></span><span></span><span class="mk-url">Search or enter address</span></div>
-    <div class="mk-page"><div class="mk-scene"></div><b class="mk-clock">${new Date().toTimeString().slice(0, 5)}</b><span class="mk-greet">${esc(s.userName ? 'Hi, ' + s.userName : 'Welcome back')}</span><span class="mk-search"></span><div class="mk-tiles">${'<i></i>'.repeat(6)}</div></div></div>`;
+    <div class="mk-page"><div class="mk-scene"></div><b class="mk-clock">${new Date().toTimeString().slice(0, 5)}</b><span class="mk-greet">${esc(s.userName ? 'Hi, ' + s.userName : 'Welcome back')}</span><span class="mk-search"></span><span class="mk-favorite">+ Add favorite</span></div></div>`;
   const FEATURES = [
     ['adblock', 'shieldcheck', 'Ad and tracker blocker', 'Uses uBlock Origin’s filter lists'],
     ['yt', 'play', 'YouTube ad skipper', 'Skips video ads when they start'],

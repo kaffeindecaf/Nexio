@@ -44,10 +44,13 @@ jobs:
         run: node build/embed-error-reporting-endpoint.js
       # These releases have publisher-signed metadata and a Windows installer without Authenticode.
       - name: Build the Windows installer without Authenticode
-        if: github.ref_type != 'tag' || contains(fromJSON('["v2.10.0", "v2.11.0", "v2.11.1"]'), github.ref_name)
-        run: npm run dist
+        if: github.ref_type != 'tag' || contains(fromJSON('["v2.10.0", "v2.11.0", "v2.11.1", "v2.11.2"]'), github.ref_name)
+        run: |
+          npm run dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run dist:portable
       - name: Build and verify the signed installer
-        if: github.ref_type == 'tag' && !contains(fromJSON('["v2.10.0", "v2.11.0", "v2.11.1"]'), github.ref_name)
+        if: github.ref_type == 'tag' && !contains(fromJSON('["v2.10.0", "v2.11.0", "v2.11.1", "v2.11.2"]'), github.ref_name)
         env:
           WIN_CSC_LINK: ${{ secrets.WINDOWS_CERT }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
@@ -57,7 +60,9 @@ jobs:
           if (!$env:WINDOWS_SIGNER_SHA256) { throw 'Windows signing certificate fingerprint is missing' }
           npm run dist -- --config.forceCodeSigning=true
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ./build/verify-windows-signature.ps1 -Path dist/Nexio-Setup.exe, dist/win-unpacked/Nexio.exe `
+          npm run dist:portable -- --config.forceCodeSigning=true
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./build/verify-windows-signature.ps1 -Path dist/Nexio-Setup.exe, dist/Nexio.exe, dist/win-unpacked/Nexio.exe `
             -ExpectedSha256 $env:WINDOWS_SIGNER_SHA256
       - name: Smoke-test the packaged browser
         if: inputs.package_only != true
@@ -65,7 +70,9 @@ jobs:
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
           name: nexio-windows
-          path: dist/Nexio-Setup.exe
+          path: |
+            dist/Nexio-Setup.exe
+            dist/Nexio.exe
           if-no-files-found: error
 
   linux:
@@ -184,9 +191,9 @@ jobs:
           channel=(--latest)
           if [[ "$version" == *-* ]]; then channel=(--prerelease --latest=false); fi
           notes=()
-          if [[ "$version" == '2.10.0' || "$version" == '2.11.0' || "$version" == '2.11.1' ]]; then
-            notes=(--notes 'Nexio signs the update manifest and checksums with its OpenPGP key. The Windows installer has no Authenticode signature, and the macOS app uses ad hoc signing.')
+          if [[ "$version" == '2.10.0' || "$version" == '2.11.0' || "$version" == '2.11.1' || "$version" == '2.11.2' ]]; then
+            notes=(--notes 'Nexio signs the update manifest and checksums with its OpenPGP key. The Windows executables have no Authenticode signature. The macOS app uses ad hoc signing.')
           fi
           gh release create "$RELEASE_TAG" --verify-tag --title "Nexio $version" --generate-notes "${channel[@]}" "${notes[@]}" \
-            Nexio-Setup.exe "Nexio-$version.AppImage" "Nexio-$version.tar.gz" "Nexio-$version-mac.dmg" \
+            Nexio-Setup.exe Nexio.exe "Nexio-$version.AppImage" "Nexio-$version.tar.gz" "Nexio-$version-mac.dmg" \
             SHA256SUMS SHA256SUMS.asc update-manifest.json update-manifest.json.asc

@@ -417,6 +417,7 @@ function nxPin(t, on) {
     tabs.forEach(x => $('#tabs').appendChild(x.el));
   });
   nxSavePinned();
+  saveSession();
 }
 function nxSavePinned() { debounce('pinned', () => api.storeSet('pinned', tabs.filter(t => t.pinned && !t.incognito && !t.google).map(t => t.url)), 400); }
 tabMenu = function (t, e) {

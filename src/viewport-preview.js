@@ -68,6 +68,7 @@ function toggleViewportPreview() {
   if (active?.viewportPreview && shownViewport) {
     active.viewportPreview = null;
     syncViewportPreview();
+    saveSession();
     active.view.focus();
     return;
   }
@@ -75,6 +76,7 @@ function toggleViewportPreview() {
   if (document.body.matches('.split-on, .html-fs')) return toast('Exit split view or page full screen to preview the viewport');
   active.viewportPreview = { ...VIEWPORT_PRESETS.phone };
   syncViewportPreview();
+  saveSession();
   viewportPreset.focus();
 }
 
@@ -83,6 +85,7 @@ function applyViewportDimensions(width, height) {
   Object.assign(shownViewport, { width, height });
   updateViewportControls(shownViewport);
   syncViewportPreview();
+  saveSession();
 }
 
 viewportPreset.addEventListener('change', () => {

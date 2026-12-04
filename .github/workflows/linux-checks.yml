@@ -4,13 +4,18 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   linux:
-    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -22,15 +27,40 @@ jobs:
       - name: Install desktop test tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y desktop-file-utils xvfb xauth libgtk-3-0 libnss3 libgbm1 gnome-keyring weston
+          gtk=libgtk-3-0
+          if [ "${{ matrix.os }}" = ubuntu-24.04 ]; then gtk=libgtk-3-0t64; fi
+          sudo apt-get install -y desktop-file-utils xvfb xauth "$gtk" libnss3 libgbm1 gnome-keyring weston
       - run: npm ci
+      - name: Allow Chromium's namespace sandbox on Ubuntu 24.04
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = 1 ]; then
+            profile="$(mktemp "$RUNNER_TEMP/nexio-apparmor-XXXXXXXX")"
+            cat > "$profile" <<EOF
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile nexio-ci-dev "$GITHUB_WORKSPACE/node_modules/electron/dist/electron" flags=(unconfined) {
+            userns,
+          }
+          profile nexio-ci-unpacked "$GITHUB_WORKSPACE/dist/linux-unpacked/nexio" flags=(unconfined) {
+            userns,
+          }
+          profile nexio-ci-smoke "$RUNNER_TEMP/nexio-smoke-*/**/nexio" flags=(unconfined) {
+            userns,
+          }
+          EOF
+            sudo apparmor_parser -r "$profile"
+          fi
       - run: node --test tests/error-reporting.test.js
+      - run: node --test tests/linux-compatibility.test.js
+      - name: Check window, tab, and Canvas restore
+        run: xvfb-run -a node tests/window-session.js
       - run: node --test tests/passwords.test.js tests/open-arguments.test.js tests/extensions.test.js tests/tor-control.test.js tests/system-memory.test.js tests/site-permissions.test.js tests/proxy-settings.test.js tests/release-metadata.test.js tests/update-check.test.js tests/window-material.test.js tests/session-clear.test.js tests/private-session.test.js tests/adblock-parse.test.js tests/fx-live.test.js tests/bounded-fetch.test.js tests/safe-json.test.js tests/tab-time-machine.test.js tests/json-compare-diff.test.js tests/json-compare.test.js
       - name: Check the browser proxy and private sessions
         run: |
           xvfb-run -a pwsh -NoProfile -File tests/run-tour.ps1 -Steps tests/tour-security.json -Name security
           grep -q SECURITY-TOUR-END tests/out/security/log.txt
-      - name: Check the vault with a disposable Linux keyring
+      - name: Check account sign-in, session isolation, and the vault with a disposable Linux keyring
         run: |
           export XDG_DATA_HOME="$(mktemp -d)"
           export XDG_RUNTIME_DIR="$(mktemp -d)"
@@ -38,6 +68,7 @@ jobs:
           dbus-run-session -- bash -e <<'KEYRING'
           printf '%s' 'nexio-ci-keyring' | gnome-keyring-daemon --unlock --components=secrets
           xvfb-run -a node tests/credential-tour.js
+          xvfb-run -a pwsh -NoProfile -File tests/run-window-security.ps1
           KEYRING
       - name: Build Linux packages
         run: |
@@ -47,16 +78,29 @@ jobs:
           npm run dist:linux
       - name: Check desktop registration and package startup
         run: |
-          testdir="$(mktemp -d)"
+          testdir="$(mktemp -d "$RUNNER_TEMP/nexio-smoke-XXXXXXXX")"
           export XDG_DATA_HOME="$testdir/xdg"
-          tar -xzf dist/Nexio-*.tar.gz -C "$testdir"
-          installer="$(find "$testdir" -type f -name linux-desktop.sh -print -quit)"
+          mkdir "$testdir/Nexio install"
+          tar -xzf dist/Nexio-*.tar.gz -C "$testdir/Nexio install"
+          installer="$(find "$testdir/Nexio install" -type f -name linux-desktop.sh -print -quit)"
           sh "$installer"
           desktop-file-validate "$XDG_DATA_HOME/applications/nexio.desktop"
+          grep -Fxq 'Icon=nexio' "$XDG_DATA_HOME/applications/nexio.desktop"
+          cmp "$(dirname "$installer")/nexio-desktop-icon.png" "$XDG_DATA_HOME/icons/hicolor/256x256/apps/nexio.png"
+          image=$(realpath dist/Nexio-*.AppImage)
+          sh "$installer" "$image"
+          desktop-file-validate "$XDG_DATA_HOME/applications/nexio.desktop"
+          grep -Fxq "Exec=\"$image\" %U" "$XDG_DATA_HOME/applications/nexio.desktop"
           sh "$installer" --uninstall
           test ! -e "$XDG_DATA_HOME/applications/nexio.desktop"
+          test ! -e "$XDG_DATA_HOME/icons/hicolor/256x256/apps/nexio.png"
           xvfb-run -a node tests/release-smoke.js "$(dirname "$installer")/nexio"
-          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a node tests/release-smoke.js dist/Nexio-*.AppImage
+          if [ "${{ matrix.os }}" = ubuntu-22.04 ]; then
+            APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a node tests/release-smoke.js "$image"
+          else
+            (cd "$testdir" && "$image" --appimage-extract >/dev/null)
+            xvfb-run -a node tests/release-smoke.js "$testdir/squashfs-root/nexio"
+          fi
       - name: Check native Wayland startup with software rendering
         run: |
           export XDG_RUNTIME_DIR="$(mktemp -d)"

@@ -25,11 +25,26 @@ Choose a package from [GitHub Releases](https://github.com/kaffeindecaf/Nexio/re
 
 | Platform | Package |
 | --- | --- |
-| Windows 10 or 11, x64 | `Nexio-Setup.exe` |
+| Windows 10 or 11, x64 | `Nexio-Setup.exe` or portable `Nexio.exe` |
 | macOS 26 on Intel or Apple Silicon, macOS 27 on Apple Silicon | `Nexio-<version>-mac.dmg` |
 | Linux, x64 | `Nexio-<version>.AppImage` or `Nexio-<version>.tar.gz` |
 
-On Linux, use the [terminal installer](docs/linux.md#install-from-a-terminal) to download and verify the latest release and add Nexio to your desktop launcher.
+### Install on Linux from a terminal
+
+Run this as your desktop user on x86-64 Linux. The installer verifies the latest stable release and adds Nexio to your desktop launcher.
+
+```sh
+(
+  installer=$(mktemp) || exit 1
+  trap 'rm -f -- "$installer"' EXIT
+  curl -fsSL https://raw.githubusercontent.com/kaffeindecaf/Nexio/v2.11.2/build/install-linux.sh -o "$installer" &&
+    sh "$installer" --install-deps
+)
+```
+
+Omit `--install-deps` if you already have the runtime libraries and GnuPG. Run the same command to upgrade. [Linux installation guide](docs/linux.md#install-from-a-terminal)
+
+### Windows
 
 On Windows, choose **Only for me** for a per-user installation or **For all users** for a shared installation that requires administrator access. For an unattended per-user install, run `Nexio-Setup.exe /S /currentuser`.
 
@@ -63,6 +78,7 @@ Open **Settings → Browser proxy** to configure Tor or a custom proxy. The Tor 
 | --- | --- |
 | Work across many tabs | Pin, group, search, or sleep tabs. Drag a tab into another Nexio window. |
 | Read and review | Open local and web PDFs, switch to reader mode, or open the reading list with `Ctrl+Shift+L` to search saved pages, add study notes, and schedule reviews. |
+| Study saved passages | In Canvas Clips, choose **Make study card** and write a question. Open **Study Cards** from Canvas Clips or the command palette to review by deck and jump back to the original passage. |
 | Resume a class or project | Open Workspaces with `Ctrl+Shift+Y`. Link a saved workspace to a reading-list topic to see its sources and notes, copy source links, and choose which tabs load when you reopen it. |
 | Keep notes beside your work | Open **Notes** from the new-tab page, Bookmark Library, or Site Graph. The shared notepad saves separate tabs, bold and underlined text, and links. Adjust opacity or hide it when you need more space. |
 | Capture and inspect | Use the screenshot editor, source viewer, or responsive viewport with phone, tablet, desktop, and custom sizes. |
@@ -89,7 +105,9 @@ Open **Settings → Browser proxy** to configure Tor or a custom proxy. The Tor 
 
 ### Where site data lives
 
-Regular tabs, incognito tabs, and Google services opened from the profile menu use separate Chromium sessions. Google handles sign-in in its own persistent session. That session runs without Chrome extensions or Nexio password capture.
+Regular and incognito tabs use separate Chromium sessions. **YouTube in Nexio** opens a regular tab for watching YouTube signed out. The Google account menu opens sign-in and signed-in service shortcuts in an external browser, where the Google session is stored. Use **Clear old Nexio Google data** to remove site data from the Google session used by earlier Nexio versions.
+
+For sites that request browser-level HTTP authentication, Nexio prompts for credentials in the browser window. **Settings → Privacy & data → Clear HTTP logins** clears the cached authentication for those sites.
 
 ```mermaid
 flowchart LR

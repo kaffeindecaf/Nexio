@@ -46,6 +46,7 @@ const canvasClips = (() => {
         </form>` : `
           ${clip.note ? `<p class="canvas-clip-note">${esc(clip.note)}</p>` : ''}
           <div class="canvas-clip-actions"><button class="btn sm" type="button" data-note>${clip.note ? 'Edit note' : 'Add note'}</button>
+            <button class="btn sm" type="button" data-make-card>Make study card</button>
             <button class="icon-btn" type="button" data-delete aria-label="Remove clip">${icon('x')}</button></div>`}
       </article>`).join('');
     if (!visible.length) {
@@ -59,6 +60,8 @@ const canvasClips = (() => {
       const clip = visible[index];
       if (!clip) continue;
       $('[data-jump]', row).onclick = () => openSource(clip);
+      const makeCard = $('[data-make-card]', row);
+      if (makeCard) makeCard.onclick = () => studyCards.open(clip);
       const note = $('[data-note]', row);
       if (note) note.onclick = () => {
         panel.selected = clip.id;
@@ -111,11 +114,13 @@ const canvasClips = (() => {
       <div class="canvas-clips-bar">
         <button class="btn sm" type="button" data-all-clips hidden>All clips</button>
         <button class="btn sm" type="button" data-copy-clips>${icon('copy')}Copy research brief</button>
+        <button class="btn sm" type="button" data-study-cards>${icon('glasses')}Study Cards</button>
       </div>
       <div class="canvas-clips-list"></div>`, { cls: 'canvas-clips', onClose: () => { tray = null; } });
     el.setAttribute('role', 'dialog');
     el.setAttribute('aria-label', 'Canvas Clips');
     const panel = tray = { el, url, selected, dirty: false };
+    $('[data-study-cards]', el).onclick = () => studyCards.open();
     $('[data-close-clips]', el).onclick = () => { closePop(); anchor.focus(); };
     $('[data-all-clips]', el).onclick = () => {
       panel.url = '';
@@ -179,5 +184,5 @@ const canvasClips = (() => {
   }
 
   api.on('canvas-clips:changed', () => { if (clips !== null || tray) void refresh(); });
-  return { capture, count, ensure, open };
+  return { capture, count, ensure, open, openSource };
 })();

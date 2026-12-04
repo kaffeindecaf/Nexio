@@ -117,7 +117,7 @@ const tabCanvas = (() => {
     )) || { x: Math.max(...nearby.map(card => card.x + card.width)) + gap, y: jitter(170) };
   }
 
-  function createCard(tab) {
+  function createCard(tab, saved) {
     const node = document.createElement('article');
     node.className = 'tab-canvas-card';
     node.innerHTML = `
@@ -129,7 +129,10 @@ const tabCanvas = (() => {
       </header>
       <div class="tab-canvas-page-label"></div>
       <button class="tab-canvas-resize" type="button" aria-label="Resize tab" title="Drag or use arrow keys to resize"></button>`;
-    const card = { node, ...spawnPosition(), width: cardWidth, height: cardHeight, layer: ++topLayer, view: null };
+    const card = saved
+      ? { node, x: saved.x, y: saved.y, width: saved.width, height: saved.height, layer: saved.layer, view: null }
+      : { node, ...spawnPosition(), width: cardWidth, height: cardHeight, layer: ++topLayer, view: null };
+    topLayer = Math.max(topLayer, card.layer);
     cardsByNode.set(node, card);
     const handle = $('.tab-canvas-resize', node);
     handle.onkeydown = event => {
@@ -140,6 +143,7 @@ const tabCanvas = (() => {
       const [dx, dy] = offsets[event.key];
       resizeCard(card, card.width + dx, card.height + dy);
       scheduleCamera();
+      saveSession();
     };
     $('[data-open]', node).onclick = () => expand(tab);
     $('[data-card-clips]', node).onclick = event => canvasClips.open(event.currentTarget, tab.url);
@@ -369,6 +373,7 @@ const tabCanvas = (() => {
     camera.x = (width - w * camera.scale) / 2 - left * camera.scale;
     camera.y = (height - h * camera.scale - 30) / 2 - top * camera.scale;
     scheduleCamera();
+    saveSession();
   }
 
   function expand(tab) {
@@ -386,12 +391,14 @@ const tabCanvas = (() => {
     camera.y = y - (y - camera.y) * ratio;
     camera.scale = scale;
     scheduleCamera();
+    saveSession();
   }
 
   function endDrag(event) {
     if (!drag || drag.id !== event.pointerId) return;
     drag = null;
     content.classList.remove('tab-canvas-dragging');
+    if (suppressDoubleClick) saveSession();
   }
 
   content.addEventListener('pointerdown', event => {
@@ -453,6 +460,7 @@ const tabCanvas = (() => {
     closeFind();
     sync();
     toggle.focus();
+    saveSession();
   };
   $('[data-close-expanded]', toolbar).onclick = () => {
     const tab = active;
@@ -470,12 +478,35 @@ const tabCanvas = (() => {
     sync();
     if (active?.internal === 'newtab') renderInternal('newtab');
     if (firstOpen) requestAnimationFrame(fitTabs);
+    saveSession();
   };
   new ResizeObserver(scheduleCamera).observe(content);
   document.body.addEventListener('transitionend', event => {
     if (event.target === document.body && event.propertyName === '--text') scheduleCamera();
   });
-  return { schedule, forget, syncBackdrop, openClipTab: tab => overview() ? expand(tab) : activate(tab) };
+  function snapshot(tabs) {
+    return {
+      enabled, expanded, camera: { ...camera },
+      cards: tabs.flatMap(tab => {
+        const card = cards.get(tab);
+        if (!card) return [];
+        const { x, y, width, height, layer } = card;
+        return [{ id: tab.sessionId, x, y, width, height, layer }];
+      })
+    };
+  }
+  function restore(saved, tabs) {
+    if (!saved) return;
+    Object.assign(camera, saved.camera);
+    enabled = saved.enabled;
+    expanded = saved.expanded;
+    for (const cell of saved.cards) {
+      const tab = tabs.get(cell.id);
+      if (tab) cards.set(tab, createCard(tab, cell));
+    }
+    sync();
+  }
+  return { schedule, forget, syncBackdrop, snapshot, restore, openClipTab: tab => overview() ? expand(tab) : activate(tab) };
 })();
 
 const canvasUpdateTab = updateTab;
@@ -514,4 +545,5 @@ const canvasSetViewport = nxSetViewport;
 nxSetViewport = function (tab, key, rotate) {
   canvasSetViewport(tab, key, rotate);
   tabCanvas.schedule();
+  saveSession();
 };

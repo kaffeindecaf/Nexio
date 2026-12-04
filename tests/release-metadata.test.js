@@ -13,7 +13,8 @@ const assets = {
   'windows-nsis-x64': 'Nexio-Setup.exe',
   'linux-appimage-x64': 'Nexio-2.9.1.AppImage',
   'linux-tar-x64': 'Nexio-2.9.1.tar.gz',
-  'macos-dmg-universal': 'Nexio-2.9.1-mac.dmg'
+  'macos-dmg-universal': 'Nexio-2.9.1-mac.dmg',
+  'windows-portable-x64': 'Nexio.exe'
 };
 
 async function fixture(t) {

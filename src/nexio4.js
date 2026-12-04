@@ -45,10 +45,13 @@ const nxCreateViewBase = createView;
 createView = function (t, url) {
   nxCreateViewBase(t, url);
   const v = t.view;
+  let savedZoom = t.restoreHistory ? t.zoom : null;
   v.addEventListener('enter-html-full-screen', () => api.win('html-fs-on'));
   v.addEventListener('leave-html-full-screen', () => api.win('html-fs-off'));
   v.addEventListener('did-navigate', e => {
-    const z = (S.settings.siteZoom || {})[hostOf(e.url)] || 1;
+    if (savedZoom !== null && e.url === 'about:blank') return;
+    const z = savedZoom ?? ((S.settings.siteZoom || {})[hostOf(e.url)] || 1);
+    savedZoom = null;
     if (t.zoom !== z) { t.zoom = z; try { v.setZoomFactor(z); } catch { } if (t === active) updateStatus(); }
   });
   v.addEventListener('did-stop-loading', () => {
@@ -81,10 +84,11 @@ function nxSplitWith(other) {
   if (other.sleeping) wakeTab(other);
   nxSplit = { a, b: other, ratio: .5 };
   nxLayoutSplit();
+  saveSession();
   reportSiteGraphSplit();
   toast('Split view on — drag the divider to resize', 'ok');
 }
-function nxEndSplit() { nxSplit = null; nxLayoutSplit(); }
+function nxEndSplit() { nxSplit = null; nxLayoutSplit(); saveSession(); }
 function nxLayoutSplit() {
   const sp = nxSplit, views = $('#views');
   $$('#views webview').forEach(v => v.classList.remove('split-l', 'split-r', 'split-focus'));
@@ -103,7 +107,7 @@ function nxLayoutSplit() {
     div.id = 'split-div';
     div.innerHTML = `<div class="split-tools"><button class="icon-btn" data-sa="swap" title="Swap sides">${icon('swap')}</button><button class="icon-btn" data-sa="close" title="Exit split view">${icon('x')}</button></div>`;
     views.appendChild(div);
-    $('[data-sa=swap]', div).onclick = () => { if (nxSplit) { [nxSplit.a, nxSplit.b] = [nxSplit.b, nxSplit.a]; nxLayoutSplit(); } };
+    $('[data-sa=swap]', div).onclick = () => { if (nxSplit) { [nxSplit.a, nxSplit.b] = [nxSplit.b, nxSplit.a]; nxLayoutSplit(); saveSession(); } };
     $('[data-sa=close]', div).onclick = nxEndSplit;
     div.addEventListener('pointerdown', e => {
       if (e.target.closest('button')) return;
@@ -111,7 +115,7 @@ function nxLayoutSplit() {
       document.body.classList.add('split-dragging');
       const r = views.getBoundingClientRect();
       const move = ev => { if (!nxSplit) return; nxSplit.ratio = Math.max(.2, Math.min(.8, (ev.clientX - r.left) / r.width)); views.style.setProperty('--split', (nxSplit.ratio * 100).toFixed(2) + '%'); };
-      const up = () => { div.removeEventListener('pointermove', move); div.removeEventListener('pointerup', up); document.body.classList.remove('split-dragging'); };
+      const up = () => { div.removeEventListener('pointermove', move); div.removeEventListener('pointerup', up); document.body.classList.remove('split-dragging'); saveSession(); };
       div.addEventListener('pointermove', move); div.addEventListener('pointerup', up);
     });
   }

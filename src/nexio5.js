@@ -25,6 +25,49 @@ const NX_GCOLORS = { grey: '#9aa0a6', blue: '#5b9cff', red: '#ff5f6d', yellow: '
 let nxGroups = [];
 let nxGroupSeq = 0;
 const nxGroupOf = t => t && t.group ? nxGroups.find(g => g.id === t.group) : null;
+let tabDropTarget;
+function clearTabDrop(target = tabDropTarget) {
+  if (target !== tabDropTarget) return;
+  target?.classList.remove('tab-drop-before', 'tab-drop-after', 'tab-drop-group');
+  tabDropTarget = null;
+}
+function markTabDrop(target, mode) {
+  clearTabDrop();
+  tabDropTarget = target;
+  target.classList.add('tab-drop-' + mode);
+}
+function tabDrop(event, target, commit = false) {
+  const source = dragTab;
+  if (!source || source === target || !!source.pinned !== !!target.pinned) return;
+  event.preventDefault();
+  const bounds = target.el.getBoundingClientRect();
+  const vertical = document.body.classList.contains('vtabs');
+  const fraction = vertical ? (event.clientY - bounds.top) / bounds.height : (event.clientX - bounds.left) / bounds.width;
+  const group = !source.incognito && !source.google && !target.incognito && !target.google && fraction >= .3 && fraction <= .7;
+  const after = fraction >= .5;
+  if (!commit) return markTabDrop(target.el, group ? 'group' : after ? 'after' : 'before');
+  source.tabDropHandled = true;
+  clearTabDrop();
+  if (group) {
+    let destination = nxGroupOf(target);
+    if (!destination) {
+      destination = nxMakeGroup('Group');
+      target.group = destination.id;
+    }
+    return nxAddToGroup(source, destination);
+  }
+  flipTabs(() => {
+    const same = source.group && source.group === target.group;
+    if (!same) source.group = null;
+    const members = target.group && !same ? tabs.filter(tab => tab.group === target.group) : [target];
+    const edge = after ? members.at(-1) : members[0];
+    tabs.splice(tabs.indexOf(source), 1);
+    tabs.splice(tabs.indexOf(edge) + Number(after), 0, source);
+    if (after) edge.el.after(source.el); else edge.el.before(source.el);
+  });
+  nxRenderGroups();
+  saveSession();
+}
 function nxMakeGroup(name) {
   const used = new Set(nxGroups.map(g => g.color));
   const color = Object.keys(NX_GCOLORS).find(c => !used.has(c)) || 'blue';
@@ -71,10 +114,20 @@ function nxRenderGroups() {
     const chip = document.createElement('button');
     chip.className = 'tg-chip' + (g.collapsed ? ' collapsed' : '');
     chip.style.setProperty('--g', NX_GCOLORS[g.color]);
-    chip.title = (g.name || 'Unnamed group') + ` · ${n} tab${n > 1 ? 's' : ''}\nClick to ${g.collapsed ? 'expand' : 'collapse'} · right-click for options`;
+    chip.title = (g.name || 'Unnamed group') + ` · ${n} tab${n > 1 ? 's' : ''}\nDrop a tab here to add it · right-click for options`;
     chip.innerHTML = `<i></i><span>${esc(g.name || '')}</span>${g.collapsed ? `<b>${n}</b>` : ''}`;
     chip.onclick = () => { g.collapsed = !g.collapsed; if (g.collapsed && active && active.group === g.id) { const out = tabs.find(x => x.group !== g.id); if (out) activate(out); } nxRenderGroups(); nxSaveGroups(); };
     chip.oncontextmenu = e => { e.preventDefault(); nxGroupMenu(g, e); };
+    const canDrop = () => dragTab && !dragTab.incognito && !dragTab.google && !!dragTab.pinned === !!first.pinned;
+    chip.ondragover = e => { if (canDrop()) { e.preventDefault(); markTabDrop(chip, 'group'); } };
+    chip.ondragleave = e => { if (!chip.contains(e.relatedTarget)) clearTabDrop(chip); };
+    chip.ondrop = e => {
+      if (!canDrop()) return;
+      e.preventDefault();
+      dragTab.tabDropHandled = true;
+      clearTabDrop();
+      if (dragTab.group !== g.id) nxAddToGroup(dragTab, g);
+    };
     strip.insertBefore(chip, first.el);
   }
   if (typeof nxMoveTabIndicator === 'function') requestAnimationFrame(nxMoveTabIndicator);
@@ -99,14 +152,11 @@ function nxGroupMenu(g, e) {
   $('[data-a=close]', el).onclick = () => { closePop(); tabs.filter(t => t.group === g.id).forEach(closeTab); };
 }
 function nxSaveGroups() {
-  debounce('groups', () => {
-    S.settings.tabGroupState = { groups: nxGroups.map(({ id, name, color, collapsed }) => ({ id, name, color, collapsed })), members: tabs.filter(t => t.group && !t.incognito && !t.google && t.url).map(t => [t.url, t.group]) };
-    saveSettings();
-  }, 400);
+  saveSession();
 }
 function nxRestoreGroups() {
   const st = S.settings.tabGroupState;
-  if (!st || !Array.isArray(st.groups) || !st.groups.length || S.settings.startup !== 'restore') return;
+  if (!st || !Array.isArray(st.groups) || !st.groups.length || S.win.snapshot || S.win.secondary || S.win.incognito || S.settings.restoreTabs === false) return;
   nxGroups = st.groups.map(g => ({ ...g }));
   nxGroupSeq = Math.max(0, ...nxGroups.map(g => g.id));
   const pool = [...(st.members || [])];
@@ -124,10 +174,8 @@ createTab = function (url, o = {}) {
   const limit = Number(S.settings?.memorySaver);
   const defer = o.background && o.lazy == null && limit > 0 && tabs.filter(isAwakePage).length >= limit;
   const t = nxCreateTab5(url, defer ? { ...o, lazy: true } : o);
-  // a tab opened from a grouped tab joins its group
-  if (o.afterActive && !t.incognito && !t.google) { const prev = tabs[tabs.indexOf(t) - 1]; if (prev && prev.group && prev !== t) t.group = prev.group; }
-  if (nxGroups.length) nxRenderGroups();
-  nxMemorySaver();
+  if (!o.restored && nxGroups.length) nxRenderGroups();
+  if (!o.restored) nxMemorySaver();
   return t;
 };
 const nxCloseTab5 = closeTab;
@@ -138,20 +186,6 @@ activate = function (t) {
   nxActivate5(t);
   if (nxGroups.length) nxRenderGroups();
   nxMediaButton();
-};
-const nxFlip5 = flipTabs;
-flipTabs = function (fn) {
-  nxFlip5(fn);
-  if (nxGroups.length) setTimeout(() => {
-    // a tab dragged out of its group's run leaves the group; one dropped inside a group joins it
-    for (const t of tabs) {
-      if (!dragTab || t !== dragTab || t.incognito || t.google) continue;
-      const i = tabs.indexOf(t), L = tabs[i - 1], R = tabs[i + 1];
-      if (L && R && L.group && L.group === R.group) t.group = L.group;
-      else if (t.group && !(L && L.group === t.group) && !(R && R.group === t.group)) t.group = null;
-    }
-    nxRenderGroups(); nxSaveGroups();
-  }, 0);
 };
 const nxTabMenu5 = tabMenu;
 tabMenu = function (t, e) {
@@ -206,22 +240,6 @@ function nxApplyVTabs() {
   }
   setTimeout(() => { if (typeof nxMoveTabIndicator === 'function') nxMoveTabIndicator(); active && active.el.scrollIntoView({ block: 'nearest' }); }, 30);
 }
-// in vertical mode, reorder by the mouse's Y position instead of X
-document.addEventListener('dragover', e => {
-  if (!document.body.classList.contains('vtabs') || !dragTab) return;
-  const el = e.target.closest && e.target.closest('#tabs .tab');
-  if (!el || el === dragTab.el) return;
-  e.preventDefault(); e.stopPropagation();
-  const t = tabs.find(x => x.el === el);
-  const r = el.getBoundingClientRect();
-  const after = e.clientY > r.top + r.height / 2;
-  if ((after && el.nextElementSibling === dragTab.el) || (!after && el.previousElementSibling === dragTab.el)) return;
-  flipTabs(() => {
-    if (after) el.after(dragTab.el); else el.before(dragTab.el);
-    tabs.splice(tabs.indexOf(dragTab), 1);
-    tabs.splice(tabs.indexOf(t) + (after ? 1 : 0), 0, dragTab);
-  });
-}, true);
 
 /* ------------------------------------------------------------ site info (click the lock) */
 async function nxSiteInfo() {

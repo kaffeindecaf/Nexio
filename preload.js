@@ -3,6 +3,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 const CHANNELS = ['open-tab', 'shortcut', 'download', 'download:clear', 'adblock', 'win-state', 'tor', 'app-closing', 'app:update-state', 'app:update-prepare', 'ctx', 'perm-request', 'perm-cancel', 'zoom-wheel', 'pw-save', 'pw-fill', 'pw-cancel', 'toast', 'store-sync', 'slop:reaction', 'google:cleared', 'site-graph:changed', 'canvas-clips:changed', 'guest-gesture', 'threat', 'os-theme', 'error-reporting:changed'];
+CHANNELS.push('session:request-save', 'http-login:request', 'http-login:closed');
 const inv = (ch, ...a) => ipcRenderer.invoke(ch, ...a);
 
 contextBridge.exposeInMainWorld('emi', {
@@ -25,7 +26,12 @@ contextBridge.exposeInMainWorld('emi', {
     capture: (id, token) => inv('canvas-clips:capture', id, token),
     edit: (action, change) => inv('canvas-clips:edit', action, change)
   },
+  studyCards: {
+    list: () => inv('study-cards:list'),
+    edit: (action, change) => inv('study-cards:edit', action, change)
+  },
   storeSet: (k, v) => ipcRenderer.send('store:set', k, v),
+  saveWindowSession: (snapshot, quitting) => inv('session:save', snapshot, quitting),
   win: (a, fade) => ipcRenderer.send('win', a, fade),
   proxyStartup: () => inv('proxy:startup'),
   setProxy: cfg => inv('proxy:set', cfg),
@@ -35,6 +41,7 @@ contextBridge.exposeInMainWorld('emi', {
   allowThreat: host => ipcRenderer.send('net:allow-threat', host),
   preconnect: (url, incognito) => ipcRenderer.send('net:preconnect', url, !!incognito),
   allowHttp: (id, url) => inv('net:allow-http', id, url),
+  answerHttpLogin: (id, username, password) => inv('http-login:answer', id, username, password),
   clearData: what => inv('data:clear', what),
   dl: (action, id, started, retryTab) => inv('dl', action, id, started, retryTab),
   exportSettings: json => inv('settings:export', json),

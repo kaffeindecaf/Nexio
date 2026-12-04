@@ -358,6 +358,36 @@ async function checkCanvasClips(run, base, profile, win) {
     } finally { clipboard.writeText = original; }
   })()`);
   assert.ok(brief.includes('Source: <' + url + '>') && brief.includes('> Wetland plants') && brief.includes('Note: Use this'));
+  await run("document.querySelector('[data-make-card]').click()");
+  await eventually(() => run("!!document.querySelector('#study-cards textarea[name=question]')"), 'Clip should open the study card editor');
+  await run(`(() => {
+    const form = document.querySelector('#study-cards form');
+    form.elements.deck.value = 'Ecology';
+    form.elements.question.value = 'How do wetlands help rivers?';
+    form.requestSubmit();
+  })()`);
+  const studyAction = action => run(`document.querySelector('#study-cards [data-action="${action}"]').click()`);
+  await eventually(() => run("Boolean(document.querySelector('#study-cards [data-action=review]:enabled'))"), 'New card should be due');
+  await studyAction('review');
+  assert.equal(await run("document.querySelector('#study-cards .study-review h3').textContent"), 'How do wetlands help rivers?');
+  assert.equal(await run("Boolean(document.querySelector('#study-cards .study-answer'))"), false);
+  await studyAction('reveal');
+  assert.equal(await run("document.querySelector('#study-cards .study-answer').textContent"), stored.canvasClips[0].quote);
+  await studyAction('source');
+  await eventually(() => run("document.querySelector('#find-count').textContent === '1/1'"), 'Card should find its original passage');
+  await run("paletteCommands().find(command => command.label === 'Study Cards').run()");
+  await eventually(() => run("Boolean(document.querySelector('#study-cards [data-action=review]:enabled'))"), 'Study Cards should open from the palette');
+  await studyAction('review');
+  await studyAction('reveal');
+  await studyAction('remembered');
+  await eventually(() => run("document.querySelector('#study-cards [data-study-status]').textContent === 'Review complete'"),
+    'Remembered card should leave the due queue');
+  await studyAction('close');
+  const withCards = JSON.parse(await fs.readFile(path.join(profile, 'emibroswer-data.json'), 'utf8'));
+  assert.equal(withCards.studyCards[0].source.url, url);
+  assert.equal(withCards.studyCards[0].stage, 1);
+  assert.ok(withCards.studyCards[0].dueAt > Date.now());
+  assert.equal(await run("api.storeGet().then(profile => Object.hasOwn(profile, 'studyCards'))"), false);
   await run("closePop(); document.querySelector('[data-overview]').click()");
   await eventually(() => run("!!document.querySelector('[aria-label=\"Show clips from Research source\"]:not([hidden])')"),
     'A saved source should show a clip count on its card');
@@ -373,6 +403,7 @@ async function checkCanvasClips(run, base, profile, win) {
   await eventually(() => privateWindow.webContents.executeJavaScript('typeof S !== "undefined" && S.win?.incognito'),
     'Private window should finish starting');
   assert.equal(await privateWindow.webContents.executeJavaScript('api.canvasClips.list()'), null);
+  assert.equal(await privateWindow.webContents.executeJavaScript('api.studyCards.list()'), null);
 }
 
 if (typeof electron === 'string') {

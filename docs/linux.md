@@ -8,7 +8,7 @@ The installer downloads the latest stable x86-64 release from GitHub, verifies i
 (
   installer=$(mktemp) || exit 1
   trap 'rm -f -- "$installer"' EXIT
-  curl -fsSL https://raw.githubusercontent.com/kaffeindecaf/Nexio/refs/heads/codex/nexio-startup-updates/build/install-linux.sh -o "$installer" &&
+  curl -fsSL https://raw.githubusercontent.com/kaffeindecaf/Nexio/v2.11.2/build/install-linux.sh -o "$installer" &&
     sh "$installer" --install-deps
 )
 ```
@@ -37,11 +37,22 @@ sh linux-desktop.sh "/path/to/Nexio.AppImage"
 
 The desktop entry registers Nexio for HTTP, HTTPS and PDFs. Choose Nexio in your desktop's default applications to make it your browser or PDF viewer. Run `sh linux-desktop.sh --uninstall` to remove the entry, then pick a new default if you need one.
 
+The tarball includes the Nexio launcher icon. To use it with an AppImage, run the helper from the extracted tarball and pass the full AppImage path as shown above.
+
+## Updating
+
+The in-app updater can replace a writable AppImage in place and reopen Nexio with the same X11, Wayland, or software-rendering flags. If Nexio is installed in a system-managed folder or extracted from the tarball, download the verified update and replace the package through the same installation method.
+
+## Importing bookmarks and history
+
+Settings lists Snap Chromium and Flatpak Chromium or Brave separately from native installations when their profiles contain bookmarks or history. Firefox profiles from native, Snap, and Flatpak installations are also supported.
+
 ## Passwords
 
 Nexio stores passwords through your desktop's unlocked Secret Service keyring (such as GNOME Keyring) or KWallet.
 
 ## If it won't start
 
-- **Chromium can't start because of the sandbox.** Some distributions restrict unprivileged user namespaces. Check your distribution's Electron sandbox and AppArmor guidance for allowing the Nexio executable. Keep the sandbox enabled.
+- **Chromium can't start because of the sandbox.** Ubuntu 24.04 and some other distributions restrict unprivileged user namespaces. If your system uses that restriction, extract the tarball to a permanent folder and ask your administrator to allow `userns` for that exact `nexio` executable with a local AppArmor profile. The permanent path lets the profile match launches consistently. Follow the [Ubuntu AppArmor guidance](https://documentation.ubuntu.com/release-notes/24.04/#unprivileged-user-namespace-restrictions).
 - **The window is blank.** Launch with `--disable-gpu`, or run under X11 with `--ozone-platform=x11`.
+- **The AppImage cannot mount.** Launch it with `APPIMAGE_EXTRACT_AND_RUN=1 ./Nexio-<version>.AppImage` or use the tarball.

@@ -21,6 +21,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: node --test tests/error-reporting.test.js
+      - run: node tests/window-session.js
       - run: node --test tests/passwords.test.js tests/open-arguments.test.js tests/extensions.test.js tests/tor-control.test.js tests/site-permissions.test.js tests/proxy-settings.test.js tests/release-metadata.test.js tests/update-check.test.js tests/session-clear.test.js tests/private-session.test.js tests/bounded-fetch.test.js tests/safe-json.test.js tests/tab-time-machine.test.js tests/json-compare-diff.test.js tests/json-compare.test.js
       - name: Check proxy, session, and permission behavior
         shell: pwsh

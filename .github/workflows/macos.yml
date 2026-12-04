@@ -12,6 +12,7 @@ on:
       - 'src/**'
       - 'package*.json'
       - 'tests/release-smoke.js'
+      - 'tests/window-session.js'
   pull_request:
   workflow_dispatch:
   workflow_call:
@@ -36,6 +37,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: node --test tests/update-check.test.js tests/release-metadata.test.js tests/error-reporting.test.js
+      - name: Check window, tab, and Canvas restore
+        if: inputs.package_only != true
+        run: node tests/window-session.js
       - name: Embed the public update key
         if: github.ref_type == 'tag'
         env:

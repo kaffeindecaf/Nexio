@@ -9,6 +9,7 @@ const { createVault } = require('./lib/passwords');
 const { createProfileBackups, parseProfile, writeAtomic } = require('./lib/profile-backups');
 const { fetchBounded } = require('./lib/bounded-fetch');
 const { parseUntrustedJson, DEFAULT_LIMITS: SAFE_JSON_LIMITS } = require('./lib/safe-json');
+const { readWindowSession, sessionHistory } = require('./lib/window-session');
 const { noteLink, readNotebook, editNotebook } = require('./lib/notebook');
 const { clipQuote, readClips, addClip, editClip } = require('./lib/canvas-clips');
 const path = require('path');
@@ -19,7 +20,7 @@ const { pathToFileURL } = require('url');
 const { urlsFromArgv } = require('./lib/open-arguments');
 const { readTorStatus } = require('./lib/tor-control');
 const { trimReferrer, isDetailedUAHint } = require('./lib/browsing-privacy');
-const { spawn } = require('child_process');
+const { execFile, spawn } = require('child_process');
 const { PLUGINS, settingsCss } = require('./lib/plugins');
 const { createAdblock } = require('./lib/adblock');
 const { createMalwareGuard } = require('./lib/malware');
@@ -226,7 +227,7 @@ const PAGE_PARTITIONS = [PART_MAIN, PART_INCOG, PART_GOOGLE];
 const GOOGLE_PAGES = new Map([
   ['signin', 'https://accounts.google.com/ServiceLogin'],
   ['gmail', 'https://mail.google.com/'],
-  ['youtube', 'https://www.youtube.com/'],
+  ['youtube-external', 'https://www.youtube.com/'],
   ['drive', 'https://drive.google.com/'],
   ['account', 'https://myaccount.google.com/'],
   ['signout', 'https://accounts.google.com/Logout']
@@ -288,6 +289,8 @@ let htmlFsPrev = null;
 const alive = () => win && !win.isDestroyed();
 // extra windows made by dragging a tab out ("tear-off"); `win` stays the primary one that owns the saved session
 const extraWins = new Set();
+const windowSessions = new Map();
+let sessionQuit;
 const winInit = new Map(); // webContents id -> what a new window should open
 const shellWins = () => [win, ...extraWins].filter(w => w && !w.isDestroyed());
 const isShell = wc => shellWins().some(w => w.webContents === wc);
@@ -347,9 +350,9 @@ function showShell(w, focus = false) {
   if (wayland) w.webContents.once('did-finish-load', show);
 }
 
-function createWindow() {
+function createWindow(placement) {
   allowClose = false; closeRequested = false;
-  const b = store.bounds || { width: 1400, height: 880 };
+  const b = placement?.bounds || store.bounds || { width: 1400, height: 880 };
   win = new BrowserWindow({
     ...b,
     minWidth: 760, minHeight: 480,
@@ -362,7 +365,7 @@ function createWindow() {
       spellcheck: PERF !== 'extreme', backgroundThrottling: true
     }
   });
-  if (store.maximized) win.maximize();
+  if (placement?.maximized ?? store.maximized) win.maximize();
   showShell(win);
   const shellWindow = win;
   shellWindow.webContents.once('did-finish-load', () => { browserShellLoaded = true; });
@@ -380,25 +383,23 @@ function createWindow() {
 
   hardenShell(win);
   const me = win;
-  me.on('close', e => {
-    if (me !== win) return; // a promoted window closes like any extra window
-    store.maximized = me.isMaximized();
-    if (!me.isMaximized() && !me.isFullScreen()) store.bounds = me.getBounds();
-    saveStore(true);
-    // with other windows still open, the primary just closes and the next one takes over
-    if (!allowClose && !updateQuitting && !SHOT_DIR && !extraWins.size) {
-      e.preventDefault();
-      if (closeRequested) return;
-      closeRequested = true;
-      sendTo(me, 'app-closing');
-      setTimeout(() => finishClose(), 6000); // safety net
-    }
-  });
   me.on('closed', () => onShellClosed(me));
 }
 
 /** Shared by every Nexio window: window-state events and the webview/navigation lockdown. */
 function hardenShell(w) {
+  w.on('close', event => {
+    if (w !== win) return;
+    store.maximized = w.isMaximized();
+    if (!w.isMaximized() && !w.isFullScreen()) store.bounds = w.getBounds();
+    saveStore(true);
+    if (allowClose || updateQuitting || sessionQuit?.finished || SHOT_DIR || extraWins.size) return;
+    event.preventDefault();
+    if (closeRequested) return;
+    closeRequested = true;
+    sendTo(w, 'app-closing');
+    setTimeout(() => { if (w === win) finishClose(); }, 6000);
+  });
   const state = () => sendTo(w, 'win-state', { maximized: w.isMaximized(), fullscreen: w.isFullScreen() });
   ['maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen'].forEach(ev => w.on(ev, state));
   // Frameless windows can lose their acrylic/mica after maximize or restore (electron#46753); set it again.
@@ -415,6 +416,7 @@ function hardenShell(w) {
   };
   w.webContents.once('destroyed', releasePrivateTabs);
   w.webContents.on('render-process-gone', releasePrivateTabs);
+  const restoringGuests = new WeakMap();
   w.webContents.on('will-attach-webview', (event, wp, params) => {
     if (!PAGE_PARTITIONS.includes(params.partition) ||
         (privateShells.has(w.webContents) && params.partition !== PART_INCOG) ||
@@ -425,6 +427,29 @@ function hardenShell(w) {
     wp.nodeIntegration = false; wp.nodeIntegrationInSubFrames = false;
     wp.contextIsolation = true; wp.sandbox = true; wp.webSecurity = true;
     wp.plugins = true; // Chromium's built-in PDF viewer
+    const marker = /^about:blank#nexio-session-([a-f0-9-]+)$/i.exec(params.httpreferrer);
+    if (!marker) return;
+    delete params.httpreferrer;
+    if (params.partition !== PART_MAIN || store.settings?.restoreTabs === false) return;
+    const state = windowSessions.get(w)?.tabs.find(tab => tab.id === marker[1] && tab.url === params.src);
+    if (!state?.history) return;
+    // Electron creates the guest synchronously after will-attach. Skip its initial
+    // load so navigationHistory.restore can populate a fresh navigation controller.
+    params.src = '';
+    const rememberGuest = (_event, guest) => {
+      if (guest.getType() === 'webview') restoringGuests.set(guest, state);
+    };
+    app.prependOnceListener('web-contents-created', rememberGuest);
+    queueMicrotask(() => app.removeListener('web-contents-created', rememberGuest));
+  });
+  w.webContents.on('did-attach-webview', (_event, guest) => {
+    const state = restoringGuests.get(guest);
+    if (!state) return;
+    restoringGuests.delete(guest);
+    if (state.devUA) guest.setUserAgent(state.devUA);
+    guest.navigationHistory.restore(state.history).catch(() => {
+      if (!guest.isDestroyed() && !guest.getURL()) void guest.loadURL(state.url).catch(() => {});
+    });
   });
   w.webContents.on('will-navigate', e => e.preventDefault());
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -432,6 +457,8 @@ function hardenShell(w) {
 }
 
 function onShellClosed(w) {
+  const remaining = shellWins().some(other => other !== w && !privateShells.has(other.webContents));
+  if (!sessionQuit && !updateQuitting && windowSessions.delete(w) && remaining) persistWindowSessions();
   for (const [id, record] of downloads) {
     if (record.owner !== w) continue;
     downloads.delete(id);
@@ -445,7 +472,7 @@ function onShellClosed(w) {
 }
 
 /** A new Nexio window, e.g. for a tab dragged out of the tab strip. */
-function createExtraWindow({ urls = [], incognito = false, activeIndex = 0, restoreAfterUpdate = false, x, y, width, height } = {}) {
+function createExtraWindow({ urls = [], incognito = false, activeIndex = 0, restoreAfterUpdate = false, snapshot, x, y, width, height } = {}) {
   const b = (alive() && win.getBounds()) || { width: 1200, height: 800 };
   const w = new BrowserWindow({
     width: width || Math.max(900, Math.round(b.width * .8)), height: height || Math.max(600, Math.round(b.height * .8)),
@@ -460,8 +487,9 @@ function createExtraWindow({ urls = [], incognito = false, activeIndex = 0, rest
   });
   extraWins.add(w);
   if (incognito) privateShells.add(w.webContents);
+  if (snapshot) windowSessions.set(w, snapshot);
   winInit.set(w.webContents.id, {
-    urls: urls.filter(u => typeof u === 'string' && /^(https?:|emi:|file:)/.test(u)).slice(0, restoreAfterUpdate ? 1000 : 50), activeIndex
+    urls: urls.filter(u => typeof u === 'string' && /^(https?:|emi:|file:)/.test(u)).slice(0, restoreAfterUpdate ? 1000 : 50), activeIndex, restoreAfterUpdate
   });
   hardenShell(w);
   showShell(w, true);
@@ -656,6 +684,45 @@ const TOR_BLOCKED_PERMS = new Set(['geolocation', 'media', 'display-capture', 's
   'local-fonts', 'idle-detection', 'clipboard-read', 'storage-access', 'top-level-storage-access']);
 let permSeq = 0;
 const pendingPerms = new Map();
+const loginNavigation = new WeakMap();
+const pendingHttpLogins = new Map();
+let httpLoginSeq = 0;
+
+function finishHttpLogin(login, credentials = []) {
+  if (!login || pendingHttpLogins.get(login.owner) !== login) return;
+  pendingHttpLogins.delete(login.owner);
+  clearTimeout(login.timeout);
+  login.callback(...credentials);
+  sendTo(login.owner, 'http-login:closed', login.id);
+}
+
+function cancelHttpLogin(wc) {
+  for (const login of pendingHttpLogins.values()) {
+    if (login.wc === wc) finishHttpLogin(login);
+  }
+}
+
+function httpLoginUrl(url) {
+  const parsed = URL.parse(url || '');
+  if (!parsed || !['https:', 'http:'].includes(parsed.protocol)) return null;
+  parsed.hash = '';
+  return parsed;
+}
+
+app.on('login', (event, wc, details, auth, callback) => {
+  const owner = guestOwner(wc);
+  const url = httpLoginUrl(details.url);
+  if (!owner || wc.getType() !== 'webview' || auth.isProxy || !details.isRequestForNavigation || proxyBlocked ||
+      !url || url.href !== loginNavigation.get(wc) || pendingHttpLogins.has(owner)) return;
+
+  event.preventDefault();
+  const id = ++httpLoginSeq;
+  const login = { id, owner, wc, callback, url: url.href };
+  login.timeout = setTimeout(() => finishHttpLogin(login), 120000);
+  login.timeout.unref();
+  pendingHttpLogins.set(owner, login);
+  sendTo(owner, 'http-login:request', { id, origin: url.origin, insecure: url.protocol === 'http:', retry: !details.firstAuthAttempt });
+});
 function permissionDocument(wc, details, permission) {
   if (!wc || wc.isDestroyed() || wc.getType() !== 'webview' ||
       details?.isMainFrame !== true || wc.isLoadingMainFrame()) return null;
@@ -1287,11 +1354,17 @@ app.on('web-contents-created', (_e, wc) => {
     if (type !== 'webview') wc.setWindowOpenHandler(() => ({ action: 'deny' }));
   }
   if (type !== 'webview') return;
-  const checkPasswordNavigation = event => {
-    if (event.isMainFrame && !event.isSameDocument) clearPasswordPrompts(wc, event.url);
+  const trackLoginNavigation = event => {
+    if (!event.isMainFrame || event.isSameDocument) return;
+    clearPasswordPrompts(wc, event.url);
+    cancelHttpLogin(wc);
+    loginNavigation.set(wc, httpLoginUrl(event.url)?.href);
   };
-  wc.on('did-start-navigation', checkPasswordNavigation);
-  wc.on('will-redirect', checkPasswordNavigation);
+  wc.on('did-start-navigation', trackLoginNavigation);
+  wc.on('will-redirect', trackLoginNavigation);
+  wc.on('did-stop-loading', () => { loginNavigation.delete(wc); cancelHttpLogin(wc); });
+  wc.on('render-process-gone', () => cancelHttpLogin(wc));
+  wc.once('destroyed', () => cancelHttpLogin(wc));
   wc.on('render-process-gone', () => clearPasswordPrompts(wc));
   wc.once('destroyed', () => clearPasswordPrompts(wc));
   const incog = () => wc.session === session.fromPartition(PART_INCOG);
@@ -1299,10 +1372,12 @@ app.on('web-contents-created', (_e, wc) => {
     const owner = guestOwner(wc);
     if (owner) popupOwners.set(child.webContents, owner.webContents);
   });
-  wc.setWindowOpenHandler(({ url, disposition }) => {
+  wc.setWindowOpenHandler(({ url, disposition, frameName, postBody }) => {
     if (!/^(https?|about|blob|data):/i.test(url)) return { action: 'deny' };
     if (isGoogleTab(wc) && (clearingGoogle || !allowedGoogleNavigation(url))) return { action: 'deny' };
-    if (disposition === 'new-window') {
+    // Let Chromium preserve the opener for login popups and the body of forms targeting a new window.
+    const namedWindow = frameName && !/^_(blank|self|parent|top)$/i.test(frameName);
+    if (disposition === 'new-window' || namedWindow || url === 'about:blank' || postBody) {
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
@@ -1382,10 +1457,57 @@ app.on('child-process-gone', (_event, { type, reason }) => {
 const trusted = e => isShell(e.sender) && e.senderFrame === e.sender.mainFrame && e.senderFrame.url === SHELL_URL;
 const handle = (ch, fn) => ipcMain.handle(ch, (e, ...a) => { if (!trusted(e)) throw new Error('blocked'); return fn(e, ...a); });
 
-handle('google:open', (e, action) => {
+handle('http-login:answer', (e, id, username, password) => {
+  const login = pendingHttpLogins.get(BrowserWindow.fromWebContents(e.sender));
+  if (!login || login.id !== id) return false;
+  const valid = !proxyBlocked && !login.wc.isDestroyed() && login.url === loginNavigation.get(login.wc) &&
+    typeof username === 'string' && username.length <= 4096 && typeof password === 'string' && password.length <= 4096;
+  finishHttpLogin(login, valid ? [username, password] : []);
+  return valid;
+});
+
+function nexioHandlesWebLinks() {
+  return app.isDefaultProtocolClient('https') ||
+    (IS_WIN && process.env.PORTABLE_EXECUTABLE_FILE && app.isDefaultProtocolClient('https', process.env.PORTABLE_EXECUTABLE_FILE)) ||
+    /^nexio(?:\.desktop|\.exe| url)?$/i.test(app.getApplicationNameForProtocol('https://'));
+}
+
+async function openGoogleInBrowser(url) {
+  if (!nexioHandlesWebLinks()) return shell.openExternal(url);
+
+  // Opening HTTPS through the OS would send this link back to Nexio.
+  if (IS_MAC) {
+    await new Promise((resolve, reject) => {
+      execFile('/usr/bin/open', ['-b', 'com.apple.Safari', url], error => error ? reject(error) : resolve());
+    });
+    return;
+  }
+
+  const browsers = IS_WIN
+    ? ['Microsoft/Edge/Application/msedge.exe', 'Google/Chrome/Application/chrome.exe', 'Mozilla Firefox/firefox.exe']
+        .flatMap(file => [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA]
+          .filter(dir => dir && path.isAbsolute(dir)).map(dir => path.join(dir, file)))
+    : ['/usr/bin/firefox', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/snap/bin/firefox', '/snap/bin/chromium'];
+  const browser = browsers.find(file => fs.existsSync(file));
+  if (!browser) throw new Error('No external browser found');
+  await new Promise((resolve, reject) => {
+    const child = spawn(browser, [url], { detached: true, stdio: 'ignore' });
+    child.once('error', reject);
+    child.once('spawn', () => { child.unref(); resolve(); });
+  });
+}
+
+handle('google:open', async (e, action) => {
+  if (clearingGoogle || privateShells.has(e.sender)) return false;
+  if (action === 'youtube') {
+    e.sender.send('open-tab', { url: GOOGLE_PAGES.get('youtube-external') });
+    return true;
+  }
   const url = GOOGLE_PAGES.get(action);
-  if (!url || clearingGoogle || privateShells.has(e.sender)) return false;
-  e.sender.send('open-tab', { url, google: true });
+  if (!url) return false;
+  if (proxyEnabled || proxyBlocked) return { error: 'Turn off the Nexio proxy before opening Google in another browser.' };
+  try { await openGoogleInBrowser(url); }
+  catch { return { error: 'Could not open Google. Set a supported browser such as Chrome, Edge, or Firefox as your system default and try again.' }; }
   return true;
 });
 
@@ -1598,7 +1720,7 @@ handle('net:suggest', async (_e, q, incognito) => {
 });
 
 handle('store:get', () => {
-  const { perms, googleAccount, extensions, bounds, maximized, siteGraph, notebook, canvasClips, updateRestart, ...rest } = store;
+  const { perms, googleAccount, extensions, bounds, maximized, siteGraph, notebook, canvasClips, studyCards, windowSessions: _sessions, updateRestart, ...rest } = store;
   return rest;
 });
 
@@ -1652,6 +1774,21 @@ handle('canvas-clips:edit', (e, action, change) => {
   const clips = readClips(store.canvasClips);
   const result = editClip(clips, action, change);
   return result.ok ? saveClips(clips, result) : result;
+});
+
+const { readStudyCards, editStudyCards } = require('./lib/study-cards');
+handle('study-cards:list', e => privateShells.has(e.sender) ? null : readStudyCards(store.studyCards));
+handle('study-cards:edit', (e, action, change) => {
+  if (!profileWritable || privateShells.has(e.sender)) return { error: 'Study Cards is unavailable here.' };
+  const cards = readStudyCards(store.studyCards);
+  const result = editStudyCards(cards, action, change, action === 'add' ? readClips(store.canvasClips) : []);
+  if (!result.ok) return result;
+  const previous = store.studyCards;
+  store.studyCards = cards;
+  if (saveStore(true)) return { ...result, cards };
+  if (previous === undefined) delete store.studyCards;
+  else store.studyCards = previous;
+  return { error: 'Could not save your study cards.' };
 });
 
 const { newGraph, newContext, recordVisit, recordSplit, graphView, editGraph } = require('./lib/site-graph');
@@ -1711,6 +1848,11 @@ on('store:set', (e, key, value) => {
   if ((key === 'session' || key === 'pinned') && (!alive() || e.sender !== win.webContents || privateShells.has(e.sender))) return;
   const previousSettings = key === 'settings' ? settings() : null;
   store[key] = value; saveStore();
+  if (previousSettings && value.restoreTabs === false) {
+    windowSessions.clear();
+    delete store.session;
+    store.windowSessions = [];
+  }
   if (previousSettings) initProtection(previousSettings);
   if (key === 'bookmarks') announceGraphChange();
   if (previousSettings && ['workspaces', 'readingList'].some(source =>
@@ -1724,8 +1866,74 @@ handle('win:new', (_e, opts = {}) => { createExtraWindow({ urls: Array.isArray(o
 handle('win:init', e => {
   const initial = winInit.get(e.sender.id);
   winInit.delete(e.sender.id);
-  return { ...initial, secondary: !alive() || e.sender !== win.webContents, incognito: privateShells.has(e.sender) };
+  const snapshot = windowSessions.get(BrowserWindow.fromWebContents(e.sender));
+  const restored = snapshot && { ...snapshot, tabs: snapshot.tabs.map(({ history, ...tab }) => ({ ...tab, hasHistory: !!history })) };
+  return { ...initial, snapshot: restored, secondary: !alive() || e.sender !== win.webContents, incognito: privateShells.has(e.sender) };
 });
+
+function persistWindowSessions() {
+  const primary = windowSessions.get(win);
+  const windows = [...windowSessions.values()].filter(snapshot => snapshot !== primary);
+  if (primary) windows.unshift(primary);
+  store.windowSessions = windows.slice(0, 20);
+  delete store.session;
+  saveStore();
+}
+function sessionPlacement(raw, fallback) {
+  const integer = (value, otherwise) => Number.isSafeInteger(value) ? value : otherwise;
+  const bounds = {
+    x: integer(raw?.x, fallback.x), y: integer(raw?.y, fallback.y),
+    width: Math.max(760, integer(raw?.width, fallback.width)),
+    height: Math.max(480, integer(raw?.height, fallback.height))
+  };
+  const area = screen.getDisplayMatching(bounds).workArea;
+  bounds.width = Math.min(area.width, bounds.width);
+  bounds.height = Math.min(area.height, bounds.height);
+  bounds.x = Math.max(area.x, Math.min(bounds.x, area.x + area.width - bounds.width));
+  bounds.y = Math.max(area.y, Math.min(bounds.y, area.y + area.height - bounds.height));
+  return { bounds, maximized: raw?.maximized === true };
+}
+
+handle('session:save', (e, raw, quitting = false) => {
+  if (!profileWritable || privateShells.has(e.sender)) return false;
+  const owner = BrowserWindow.fromWebContents(e.sender);
+  if (settings().restoreTabs !== false) {
+    const previous = new Map(windowSessions.get(owner)?.tabs.map(tab => [tab.id, tab]));
+    let budget = 1024 * 1024;
+    const snapshot = readWindowSession(raw, (item, url) => {
+      const guest = ownedGuest(e.sender, item.guestId);
+      if (guest && guest.session !== session.fromPartition(PART_MAIN)) return null;
+      const saved = previous.get(item.id);
+      let history;
+      if (guest) {
+        try {
+          const navigation = guest.navigationHistory;
+          history = sessionHistory(navigation.getAllEntries(), navigation.getActiveIndex(), url);
+        } catch { }
+      }
+      history ||= saved?.url === url ? saved.history : null;
+      if (!history) return null;
+      for (const entry of history.entries) {
+        if (!entry.pageState) continue;
+        if (entry.pageState.length > budget) delete entry.pageState;
+        else budget -= entry.pageState.length;
+      }
+      return history;
+    });
+    if (snapshot) {
+      const bounds = owner.getNormalBounds();
+      snapshot.bounds = { ...bounds, maximized: owner.isMaximized() };
+      windowSessions.set(owner, snapshot);
+      persistWindowSessions();
+    } else if (raw?.version === 1 && Array.isArray(raw.tabs) && raw.tabs.length === 0) {
+      windowSessions.delete(owner);
+      persistWindowSessions();
+    }
+  }
+  if (quitting && sessionQuit?.waiting.delete(e.sender.id) && !sessionQuit.waiting.size) sessionQuit.finish();
+  return true;
+});
+
 handle('win:list', e => shellWins().filter(w => w.webContents !== e.sender).map(w => ({ id: w.webContents.id, title: w.getTitle(), bounds: w.getBounds() })));
 // drop a dragged tab onto another Nexio window
 handle('win:send-tab', (_e, targetId, url, incognito) => { const w = shellWins().find(x => x.webContents.id === targetId); if (!w || typeof url !== 'string') return false; sendTo(w, 'open-tab', { url, incognito: !!incognito }); w.focus(); return true; });
@@ -1797,11 +2005,16 @@ on('net:preconnect', (_e, url, incognito) => {
 on('net:allow-threat', (_e, host) => malware.allow(host));
 
 handle('data:clear', async (_e, what) => {
+  const clearLogins = what === 'logins' || what === 'all';
+  if (clearLogins) {
+    for (const login of pendingHttpLogins.values()) finishHttpLogin(login);
+  }
   for (const p of PAGE_PARTITIONS) {
     const s = session.fromPartition(p);
     if (what === 'cache' || what === 'all') await s.clearCache();
     if (what === 'cookies') await s.clearStorageData({ storages: ['cookies'] });
     if (what === 'all') await s.clearStorageData();
+    if (clearLogins) await s.clearAuthCache();
   }
   if (what === 'perms' || what === 'all') { store.perms = {}; saveStore(); }
   return true;
@@ -2273,7 +2486,7 @@ handle('app:graphics', () => {
 });
 const { updatePackages } = require('./lib/release-packages');
 const updateTargets = updatePackages(process.platform, process.arch);
-const { installableUpdateTarget, startWindowsInstaller, installAppImage } = require('./lib/install-update');
+const { installableUpdateTarget, startWindowsInstaller, installAppImage, appImageRelaunchArgs } = require('./lib/install-update');
 const installTarget = app.isPackaged && !CUSTOM_PROFILE ? installableUpdateTarget(process.platform) : null;
 let availableUpdate;
 let updateCheckInFlight;
@@ -2418,7 +2631,7 @@ handle('app:download-update', async e => {
       handedOff = true;
     } else {
       await installAppImage(file, image);
-      app.relaunch({ execPath: image, args: [] });
+      app.relaunch({ execPath: image, args: appImageRelaunchArgs(app.commandLine) });
     }
     updateQuitting = true;
     updateStatus('restarting');
@@ -2444,7 +2657,7 @@ handle('app:download-update', async e => {
 const HOME = () => app.getPath('home');
 const L = () => process.env.LOCALAPPDATA || '';
 const R = () => process.env.APPDATA || '';
-const CFG = () => process.env.XDG_CONFIG_HOME || path.join(HOME(), '.config');
+const { linuxChromiumRoots } = require('./lib/linux-browser-profiles');
 const CHROMIUM_BROWSERS = IS_WIN ? [
   ['chrome', 'Google Chrome', () => path.join(L(), 'Google', 'Chrome', 'User Data')],
   ['edge', 'Microsoft Edge', () => path.join(L(), 'Microsoft', 'Edge', 'User Data')],
@@ -2461,14 +2674,7 @@ const CHROMIUM_BROWSERS = IS_WIN ? [
   ['vivaldi', 'Vivaldi', () => path.join(app.getPath('appData'), 'Vivaldi')],
   ['opera', 'Opera', () => path.join(app.getPath('appData'), 'com.operasoftware.Opera'), true],
   ['operagx', 'Opera GX', () => path.join(app.getPath('appData'), 'com.operasoftware.OperaGX'), true]
-] : [
-  ['chrome', 'Google Chrome', () => path.join(CFG(), 'google-chrome')],
-  ['chromium', 'Chromium', () => path.join(CFG(), 'chromium')],
-  ['edge', 'Microsoft Edge', () => path.join(CFG(), 'microsoft-edge')],
-  ['brave', 'Brave', () => path.join(CFG(), 'BraveSoftware', 'Brave-Browser')],
-  ['vivaldi', 'Vivaldi', () => path.join(CFG(), 'vivaldi')],
-  ['opera', 'Opera', () => path.join(CFG(), 'opera'), true]
-];
+] : linuxChromiumRoots(HOME());
 const profileStat = file => fs.promises.stat(file).catch(() => null);
 async function chromiumProfiles(root, single) {
   const hasData = async dir => (await Promise.all(['Bookmarks', 'History'].map(file => profileStat(path.join(dir, file))))).some(stat => stat?.isFile());
@@ -2647,13 +2853,29 @@ if (!gotLock) {
     setupSession(session.fromPartition(PART_INCOG), { privateSession: true });
     setupSession(session.fromPartition(PART_GOOGLE), { privateSession: true, google: true });
     session.defaultSession.webRequest.onBeforeRequest({ urls: ['*://*/*'] }, (_details, cb) => cb({ cancel: proxyBlocked }));
-    createWindow();
+    const restoredWindows = settings().restoreTabs !== false && Array.isArray(store.windowSessions)
+      ? store.windowSessions.slice(0, 20).flatMap(raw => {
+        const snapshot = readWindowSession(raw);
+        return snapshot ? [{ snapshot, bounds: raw.bounds }] : [];
+      }) : [];
+    const placement = restoredWindows[0]?.bounds && sessionPlacement(restoredWindows[0].bounds, screen.getPrimaryDisplay().workArea);
+    createWindow(placement);
+    if (restoredWindows.length) {
+      windowSessions.set(win, restoredWindows[0].snapshot);
+      for (const { snapshot, bounds } of restoredWindows.slice(1)) {
+        const placement = sessionPlacement(bounds, win.getBounds());
+        const restored = createExtraWindow({ snapshot, ...placement.bounds });
+        if (placement.maximized) restored.maximize();
+      }
+    }
     const restarted = store.updateRestart;
     if (restarted?.primary && Array.isArray(restarted.primary.urls)) {
       delete store.updateRestart;
-      winInit.set(win.webContents.id, { ...restarted.primary, restoreAfterUpdate: true });
-      for (const snapshot of Array.isArray(restarted.extra) ? restarted.extra : []) {
-        if (Array.isArray(snapshot?.urls)) createExtraWindow({ ...snapshot, restoreAfterUpdate: true });
+      if (!restoredWindows.length && settings().restoreTabs !== false) {
+        winInit.set(win.webContents.id, { ...restarted.primary, restoreAfterUpdate: true });
+        for (const snapshot of Array.isArray(restarted.extra) ? restarted.extra : []) {
+          if (Array.isArray(snapshot?.urls)) createExtraWindow({ ...snapshot, restoreAfterUpdate: true });
+        }
       }
       updateStatus(app.getVersion() === restarted.version ? 'installed' : 'error', {
         version: restarted.version,
@@ -2686,6 +2908,18 @@ if (!gotLock) {
   });
 
   app.on('window-all-closed', () => shutdown());
-  app.on('before-quit', () => { torShuttingDown = true; stopTor(); extensions?.close(); saveStore(true); });
+  app.on('before-quit', event => {
+    const windows = shellWins().filter(w => !privateShells.has(w.webContents));
+    if (!sessionQuit?.finished && windows.length && profileWritable && !updateQuitting && settings().restoreTabs !== false) {
+      event.preventDefault();
+      if (sessionQuit) return;
+      const timer = setTimeout(finish, 1200);
+      function finish() { clearTimeout(timer); sessionQuit.finished = true; setImmediate(() => app.quit()); }
+      sessionQuit = { waiting: new Set(windows.map(w => w.webContents.id)), finish, finished: false };
+      for (const w of windows) sendTo(w, 'session:request-save');
+      return;
+    }
+    torShuttingDown = true; stopTor(); extensions?.close(); saveStore(true);
+  });
   app.on('will-quit', stopWindowsCrashWatch);
 }

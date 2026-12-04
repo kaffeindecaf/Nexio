@@ -223,6 +223,36 @@ const SLOP_CHATTER = [
   ['cheeky', 'i picked this corner myself. good choice, huh?'],
   ['blep', 'i was told there would be snacks.']
 ];
+const SLOP_PERSONALITIES = [['classic', 'Classic'], ['friendly', 'Friendly'], ['snarky', 'Snarky']];
+const SLOP_VOICES = {
+  classic: {
+    chatter: SLOP_CHATTER,
+    pet: SLOP_PET_LINES,
+    site: ['{site} is a cool website.', 'oh hey, {site}. i’ll sit here while you browse.', 'today’s patrol took me to {site}.'],
+    correction: ['{suggestion}? did you mean {suggestion}?', 'google thinks you meant “{suggestion}”.', '“{suggestion}”. i’ll pretend i knew that.']
+  },
+  friendly: {
+    chatter: [['happy', 'glad i get to hang out with you.'], ['wag', 'i hope you find what you’re looking for.'],
+      ['shy', 'hi. i saved you a spot in my corner.'], ['blep', 'we should take a snack break soon.'], ['meow', 'you’re doing fine. stretch your paws.']],
+    pet: ['purr. thank you.', 'that made my day :3', 'you give the best pets.'],
+    site: ['{site} is a cool website. good find!', 'ooh, what are we exploring on {site}?', 'i’ll keep you company on {site}.'],
+    correction: ['did you mean “{suggestion}”? happens to me too.', 'google found “{suggestion}” for us.', 'try “{suggestion}”. good thing we get another go.']
+  },
+  snarky: {
+    chatter: [['deadpan', 'i’m starting to think the tabs are breeding.'], ['smug', 'i’ve been very productive. i opened one eye.'],
+      ['squint', 'if you forget what you came here for, that makes two of us.'], ['cheeky', 'how’s that extremely urgent procrastination going?'],
+      ['no', 'i’m on break. from my other break.'], ['stare', 'a bold number of tabs for someone who said “real quick”.']],
+    pet: ['acceptable. continue.', 'you missed a spot. start over.', 'fine. one more. purely for quality control.'],
+    site: ['{site} again? i’ll clear my schedule.', '{site} is a cool website. you do have your moments.', 'quick stop at {site}. sure.'],
+    correction: ['{suggestion}? did you mean {suggestion}?', 'wow, you’re horrible at typing. google says “{suggestion}”.',
+      'typing with straight-up butterfingers. try “{suggestion}”.', '“{suggestion}”. the keyboard would like a word.', 'even i can type “{suggestion}”. i have paws.']
+  }
+};
+
+function slopVoice() {
+  const personality = S.settings.slopPersonality;
+  return Object.hasOwn(SLOP_VOICES, personality) ? SLOP_VOICES[personality] : SLOP_VOICES.classic;
+}
 const SLOP_FREQUENT_POSES = ['blink', 'dizzy', 'huh', 'no', 'squint', 'meow'];
 const SLOP_OCCASIONAL_POSES = ['happy', 'shy', 'wag', 'blep', 'cheeky', 'yes', 'goggles', 'smoke'];
 // said once, the first time you open the browser with slop turned on
@@ -401,7 +431,7 @@ function slopChatterLine() {
     const lines = [...SLOP_FACTS, ...SLOP_DEV_TIPS[nxDevExperience()]];
     return ['smug', slopPick(lines.filter(line => line !== slop.lastChatter))];
   }
-  return slopPick(SLOP_CHATTER.filter(([, line]) => line !== slop.lastChatter));
+  return slopPick(slopVoice().chatter.filter(([, line]) => line !== slop.lastChatter));
 }
 function slopScheduleChatter() {
   if (S.settings.slopFacts === false) {
@@ -515,7 +545,7 @@ function nxSlopPet() {
   if (slop.treats) { slop.treats--; slopFeed(); return nxReactSlop('fed'); }
   slopPose('meow', 1200, false);
   nxSlopPlay('meow', [392, 523]);
-  nxSlopSay(slopPick(SLOP_PET_LINES), 1800);
+  nxSlopSay(slopPick(slopVoice().pet), 1800);
   const heart = document.createElement('i');
   heart.className = 'slop-heart';
   slop.el.append(heart);
@@ -770,39 +800,79 @@ function nxSlopSearch(query, resolved) {
   if (resolved && (!resolved.startsWith(searchPrefix) || /^\w+:\/\//.test(query))) return;
   nxSlopMood(null, SLOP_MOODS.find(([, pattern]) => pattern.test(query))?.[0] || 'curious', 5000);
 }
-// Called on every navigation of the active tab: slop comments on the kind of site you opened.
-// Each kind at most once per tab and once per SLOP_SITES[].every minutes, and never more than
-// one remark every 45 seconds overall.
+const SLOP_CORRECTION_SCRIPT = `(${slopGoogleSearchUrl})(location.href) ? (${slopReadGoogleCorrection})(document, location.href) : ''`;
+function slopCanSeePage(tab) {
+  return !!(slop.el && tab && tab === active && !tab.internal && !tab.incognito && !tab.google &&
+    !tab.error && !document.hidden && !slop.asleep);
+}
+
+async function nxSlopCheckCorrection(tab, atDomReady = false) {
+  if (!slopCanSeePage(tab) || !tab.ready || (tab.loading && !atDomReady) || S.settings.slopSearchCorrections === false) return;
+  const search = slopGoogleSearchUrl(tab.url);
+  if (!search) { tab.slopCorrection = null; return; }
+  const view = tab.view;
+  const query = search.hostname + '\n' + search.searchParams.get('q');
+  if (!view || (tab.slopCorrection?.view === view && tab.slopCorrection.query === query)) return;
+  const check = { view, query };
+  tab.slopCorrection = check;
+  const url = tab.url;
+  const suggestion = await view.executeJavaScript(SLOP_CORRECTION_SCRIPT).catch(() => '');
+  if (tab.slopCorrection !== check) return;
+  if (!slopCanSeePage(tab) || tab.url !== url || tab.view !== view || S.settings.slopSearchCorrections === false) {
+    tab.slopCorrection = null;
+    return;
+  }
+  const clean = typeof suggestion === 'string' ? suggestion.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().slice(0, 100) : '';
+  if (!clean && atDomReady) {
+    tab.slopCorrection = null;
+    if (!tab.loading) void nxSlopCheckCorrection(tab);
+  }
+  if (!clean || SLOP_REACTIONS[slop.el.dataset.reactionKind]?.urgent) return;
+  clearTimeout(slop.timers.greet);
+  nxSlopSay(slopFillTemplate(slopPick(slopVoice().correction), { suggestion: clean }));
+  cancelAnimationFrame(slop.frame);
+  slopPose('squint', SLOP_BUBBLE_MS);
+}
+
 const slopSiteSaid = {};
 let slopLastSite = 0;
-function nxSlopNoticeAi(tab) {
-  if (!slop.el || !tab || tab.internal || tab.incognito || tab.google || document.hidden || slop.asleep) return;
+function nxSlopNoticeSite(tab) {
+  if (!slopCanSeePage(tab)) return;
   const url = URL.parse(tab.url);
-  if (!url) return;
-  if (nxSlopNoticeDev(tab, url)) return;
+  if (!url || !['https:', 'http:'].includes(url.protocol)) return;
+  if (slopGoogleSearchUrl(url.href)) { void nxSlopCheckCorrection(tab); return; }
+  tab.slopCorrection = null;
+  if (S.settings.slopSiteComments !== false && nxSlopNoticeDev(tab, url)) return;
   if (url.protocol === 'http:' && tab.slopHttpHost !== url.hostname && S.settings.httpsOnly !== false) {
     tab.slopHttpHost = url.hostname;               // you clicked "open insecure version"
     return nxReactSlop('insecure', { host: url.hostname });
   }
-  const site = typeof slopSiteFor === 'function' && slopSiteFor(url.hostname, url.protocol);
-  if (!site) return;
+  if (S.settings.slopSiteComments === false || /^(accounts\.google\.com|accounts\.youtube\.com)$/.test(url.hostname)) return;
+  const site = slopSiteFor(url.hostname, url.protocol);
+  const kind = site?.id || 'website';
   const now = Date.now();
-  if ((tab.slopSites ||= new Set()).has(site.id) || now - (slopSiteSaid[site.id] || 0) < site.every * 60e3 || now - slopLastSite < 45e3) return;
+  if (tab.slopSiteHost === url.hostname || now - (slopSiteSaid[kind] || 0) < (site?.every || 1) * 60e3 || now - slopLastSite < 45e3) return;
   if (now < slop.busyUntil && slop.el.dataset.reaction) return;   // he's busy with something that matters more
-  tab.slopSites.add(site.id);
-  slopSiteSaid[site.id] = slopLastSite = now;
-  const n = (slop.siteLine[site.id] = (slop.siteLine[site.id] || 0) + 1);
-  nxSlopSay(site.lines[n % site.lines.length]);
+  const voice = slopVoice();
+  const custom = slopSiteTemplates(S.settings.slopSiteTemplates);
+  const lines = custom.length ? custom : voice === SLOP_VOICES.classic && site ? [...voice.site, ...site.lines] : voice.site;
+  const n = slop.siteLine[kind] || 0;
+  tab.slopSiteHost = url.hostname;
+  slopSiteSaid[kind] = slopLastSite = now;
+  slop.siteLine[kind] = n + 1;
+  nxSlopSay(slopFillTemplate(lines[n % lines.length], { site: slopSiteName(url.hostname) }));
   cancelAnimationFrame(slop.frame);
-  slopPose(site.pose, SLOP_BUBBLE_MS);
-  if (site.id === 'music') nxSlopWoof([330, 392, 494]);
+  slopPose(site?.pose || 'cheeky', SLOP_BUBBLE_MS);
+  if (site?.id === 'music') nxSlopWoof([330, 392, 494]);
 }
 function nxSlopNoticeDev(tab, url) {
   if (!/^(localhost|127\.0\.0\.1|\[::1\])$/.test(url.hostname) && !url.hostname.endsWith('.localhost')) return false;
   if (tab.slopDevHost === url.host || Date.now() - slop.lastDev < 10 * 60_000) return true;
   tab.slopDevHost = url.host;
   slop.lastDev = Date.now();
-  nxSlopSay(SLOP_DEV_LINES[slop.devLine++ % SLOP_DEV_LINES.length]);
+  const tips = SLOP_DEV_TIPS[nxDevExperience()];
+  const index = slop.devLine++;
+  nxSlopSay(index % 2 ? SLOP_DEV_LINES[(index >> 1) % SLOP_DEV_LINES.length] : tips[(index >> 1) % tips.length]);
   cancelAnimationFrame(slop.frame);
   slopPose(slopPick(['goggles', 'laptop']), 6000);
   return true;

@@ -25,6 +25,12 @@ function samplePdf() {
 
 http.createServer((req, res) => {
   if (req.url === '/proxy-route') return res.end('direct');
+  if (req.url.startsWith('/http-login/')) {
+    const signedIn = req.headers.authorization === 'Basic ' + Buffer.from('local-user:local-password').toString('base64');
+    if (!signedIn) res.setHeader('WWW-Authenticate', 'Basic realm="Local test account"');
+    res.writeHead(signedIn ? 200 : 401, { 'Content-Type': 'text/html' });
+    return res.end(`<!doctype html><title>${signedIn ? 'HTTP login complete' : 'HTTP login required'}</title>`);
+  }
   if (req.url === '/document') {
     const pdf = samplePdf();
     res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Length': pdf.length });
@@ -41,6 +47,21 @@ http.createServer((req, res) => {
   if (req.url.startsWith('/api/json')) {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     return res.end(JSON.stringify({ name: 'nexio', version: '2.9.0', pet: { name: 'slop', species: 'cat', likes: ['cookies', 'blocked ads'] }, links: { repo: 'https://github.com/kaffeindecaf/Nexio' }, items: Array.from({ length: 450 }, (_, i) => ({ id: i, ok: i % 3 !== 0, score: i / 7 })), nothing: null }));
+  }
+  if (req.url === '/login-popup-callback') {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    return res.end(`<!doctype html><title>Login callback</title><script>window.opener?.postMessage("login-complete", "http://127.0.0.1:${port}"); window.close();</script>`);
+  }
+  if (req.url === '/login-form-callback') {
+    let body = '';
+    req.setEncoding('utf8');
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', () => {
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      const received = req.method === 'POST' && new URLSearchParams(body).get('ticket') === 'test-ticket';
+      res.end(`<!doctype html><title>${received ? 'Login submitted' : 'Missing login submission'}</title>`);
+    });
+    return;
   }
   if (req.url.startsWith('/login')) { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end(LOGIN); }
   if (req.url.startsWith('/article')) {
