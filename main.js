@@ -37,6 +37,9 @@ const { watchWindowsCrash } = require('./lib/windows-crash');
 const { createCertExceptions, canBypassCertificate } = require('./lib/cert-exceptions');
 const { isAllowedWebviewUrl, isAllowedTabUrl, isAllowedExternalUrl } = require('./lib/url-security');
 const { createEaglerLan } = require('./lib/eagler-lan');
+const { createEaglerMods } = require('./lib/eagler-mods');
+const { createEaglerProfiles } = require('./lib/eagler-profiles');
+const { createRobloxFriends } = require('./lib/roblox-friends');
 
 const APP_NAME = 'Nexio';
 const IS_WIN = process.platform === 'win32';
@@ -643,6 +646,34 @@ async function injectIntoPage(wc) {
   }
   try { if (css) await wc.insertCSS(css, { cssOrigin: 'user' }); } catch { }
   for (const code of scripts) { try { await wc.executeJavaScriptInIsolatedWorld(1999, [{ code }]); } catch { } }
+}
+
+function isEaglerClientPage(url) {
+  if (!url || !eaglerLan) return false;
+  const st = eaglerLan.status();
+  if (!st.installed || !st.enabled) return false;
+  const targets = [st.localClientFile, st.clientUrl, ...(st.clientMirrors || [])].filter(Boolean);
+  if (eaglerProfiles) {
+    const ps = eaglerProfiles.getState();
+    for (const v of Object.values(ps.versions || {})) {
+      if (v.defaultUrl) targets.push(v.defaultUrl);
+      if (Array.isArray(v.mirrors)) targets.push(...v.mirrors);
+    }
+    for (const custom of Object.values(ps.customUrls || {})) if (custom) targets.push(custom);
+  }
+  return targets.some(t => url === t || url.startsWith(t));
+}
+
+async function injectEaglerMods(wc) {
+  if (!eaglerMods || wc.isDestroyed() || wc.session !== session.fromPartition(PART_MAIN)) return;
+  const url = wc.getURL();
+  if (!isEaglerClientPage(url)) return;
+  const scripts = eaglerMods.enabledScripts();
+  for (const mod of scripts) {
+    if (wc.isDestroyed()) return;
+    try { await wc.executeJavaScript(mod.code, false); }
+    catch (err) { log('Eaglercraft mod failed:', mod.id, err?.message || err); }
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -1417,7 +1448,7 @@ app.on('web-contents-created', (_e, wc) => {
     });
     if (choice === 0) event.preventDefault();
   });
-  wc.on('dom-ready', () => injectIntoPage(wc));
+  wc.on('dom-ready', () => { injectIntoPage(wc); void injectEaglerMods(wc); });
   // Ctrl + mouse wheel zoom
   wc.on('zoom-changed', (_ev, dir) => sendTo(guestOwner(wc), 'zoom-wheel', { wcId: wc.id, dir }));
   wc.on('before-input-event', (ev, input) => {
@@ -2364,6 +2395,9 @@ handle('plugins:set', (_e, id, value) => {
 });
 let extensions = null;
 let eaglerLan = null;
+let eaglerMods = null;
+let eaglerProfiles = null;
+let robloxFriends = null;
 handle('eagler:status', e => privateShells.has(e.sender) || !eaglerLan ? null : eaglerLan.status());
 handle('eagler:install', e => privateShells.has(e.sender) || !eaglerLan || !profileWritable ? null : eaglerLan.install());
 handle('eagler:uninstall', e => privateShells.has(e.sender) || !eaglerLan || !profileWritable ? null : eaglerLan.uninstall());
@@ -2371,6 +2405,45 @@ handle('eagler:configure', (e, patch) => privateShells.has(e.sender) || !eaglerL
 handle('eagler:presence', (e, state) => privateShells.has(e.sender) || !eaglerLan ? null : eaglerLan.setPresence(state));
 handle('eagler:create-invite', (e, payload) => privateShells.has(e.sender) || !eaglerLan ? { error: 'Unavailable' } : eaglerLan.createInvite(payload));
 handle('eagler:parse-invite', (e, text) => privateShells.has(e.sender) || !eaglerLan ? { error: 'Unavailable' } : eaglerLan.parseInvite(text));
+handle('eagler:diagnose', e => privateShells.has(e.sender) || !eaglerLan ? null : eaglerLan.diagnose());
+handle('eagler:download-client', (e, url) => privateShells.has(e.sender) || !eaglerLan || !profileWritable ? { error: 'Unavailable' } : eaglerLan.downloadClient(url));
+handle('eagler:add-peer', (e, ip) => privateShells.has(e.sender) || !eaglerLan || !profileWritable ? null : eaglerLan.addDirectPeer(ip));
+handle('eagler:remove-peer', (e, ip) => privateShells.has(e.sender) || !eaglerLan || !profileWritable ? null : eaglerLan.removeDirectPeer(ip));
+handle('eagler:mods-list', e => privateShells.has(e.sender) || !eaglerMods ? { catalog: [], installed: [] } : eaglerMods.list());
+handle('eagler:mods-install-builtin', (e, id) => privateShells.has(e.sender) || !eaglerMods || !profileWritable ? { error: 'Unavailable' } : eaglerMods.installBuiltin(id));
+handle('eagler:mods-install-url', (e, url) => privateShells.has(e.sender) || !eaglerMods || !profileWritable ? { error: 'Unavailable' } : eaglerMods.installFromUrl(url));
+handle('eagler:mods-toggle', (e, id, enabled) => privateShells.has(e.sender) || !eaglerMods || !profileWritable ? { catalog: [], installed: [] } : eaglerMods.toggle(id, enabled));
+handle('eagler:mods-remove', (e, id) => privateShells.has(e.sender) || !eaglerMods || !profileWritable ? { catalog: [], installed: [] } : eaglerMods.remove(id));
+handle('eagler:mods-import-file', async e => {
+  if (privateShells.has(e.sender) || !eaglerMods || !profileWritable) return { error: 'Unavailable' };
+  const owner = dialogOwner(e);
+  if (!owner) return null;
+  const r = await dialog.showOpenDialog(owner, {
+    title: 'Import Eaglercraft mod (.js)',
+    properties: ['openFile'],
+    filters: [{ name: 'JavaScript Mod', extensions: ['js'] }]
+  });
+  if (r.canceled || !r.filePaths[0]) return null;
+  return eaglerMods.installFromFile(r.filePaths[0]);
+});
+handle('eagler:profiles', e => privateShells.has(e.sender) || !eaglerProfiles ? null : eaglerProfiles.getState());
+handle('eagler:set-version', (e, versionId) => {
+  if (privateShells.has(e.sender) || !eaglerProfiles || !profileWritable) return null;
+  const state = eaglerProfiles.setVersion(versionId);
+  const custom = state.customUrls?.[state.selectedVersion];
+  const url = custom || state.activeVersionInfo?.defaultUrl;
+  if (eaglerLan && url) {
+    if (url.startsWith('file:')) eaglerLan.configure({ localClientFile: url });
+    else eaglerLan.configure({ clientUrl: url, localClientFile: '' });
+  }
+  return state;
+});
+handle('eagler:set-version-url', (e, versionId, url) => privateShells.has(e.sender) || !eaglerProfiles || !profileWritable ? null : eaglerProfiles.setVersionUrl(versionId, url));
+handle('eagler:save-server', (e, server) => privateShells.has(e.sender) || !eaglerProfiles || !profileWritable ? { error: 'Unavailable' } : eaglerProfiles.saveServer(server));
+handle('eagler:remove-server', (e, id) => privateShells.has(e.sender) || !eaglerProfiles || !profileWritable ? null : eaglerProfiles.removeServer(id));
+handle('eagler:save-world', (e, world) => privateShells.has(e.sender) || !eaglerProfiles || !profileWritable ? { error: 'Unavailable' } : eaglerProfiles.saveWorld(world));
+handle('eagler:remove-world', (e, id) => privateShells.has(e.sender) || !eaglerProfiles || !profileWritable ? null : eaglerProfiles.removeWorld(id));
+handle('roblox:friends', (e, force) => privateShells.has(e.sender) || !robloxFriends ? { signedIn: false, user: null, friends: [], warning: 'Unavailable in private windows.' } : robloxFriends.getFriends({ force: !!force }));
 handle('eagler:pick-file', async e => {
   if (privateShells.has(e.sender) || !eaglerLan) return null;
   const owner = dialogOwner(e);
@@ -2763,12 +2836,22 @@ if (!gotLock) {
       getStore: () => store, save: () => saveStore(), log
     });
     extensions.loadAll().catch(() => { });
+    const eaglerDir = path.join(app.getPath('userData'), 'addons', 'eaglercraft-lan');
+    const mainFetch = (url, init) => session.fromPartition(PART_MAIN).fetch(url, init);
     eaglerLan = createEaglerLan({
-      dir: path.join(app.getPath('userData'), 'addons', 'eaglercraft-lan'),
+      dir: eaglerDir,
+      fetchFn: mainFetch,
       canUseLan: () => !proxyEnabled && !proxyBlocked,
       onChange: state => {
         for (const w of shellWins()) if (!privateShells.has(w.webContents)) sendTo(w, 'eagler:state', state);
       },
+      log
+    });
+    eaglerMods = createEaglerMods({ dir: path.join(eaglerDir, 'mods'), fetchFn: mainFetch, log });
+    eaglerProfiles = createEaglerProfiles({ dir: eaglerDir, log });
+    robloxFriends = createRobloxFriends({
+      fetchFn: (url, init) => session.fromPartition(PART_MAIN).fetch(url, { ...init, credentials: 'include' }),
+      canFetch: () => !proxyBlocked && !torPrivacy,
       log
     });
   }).catch(error => {

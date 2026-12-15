@@ -26,7 +26,27 @@ contextBridge.exposeInMainWorld('emi', {
     pickClientFile: () => inv('eagler:pick-file'),
     setPresence: state => inv('eagler:presence', state),
     createInvite: payload => inv('eagler:create-invite', payload),
-    parseInvite: text => inv('eagler:parse-invite', text)
+    parseInvite: text => inv('eagler:parse-invite', text),
+    diagnose: () => inv('eagler:diagnose'),
+    downloadClient: url => inv('eagler:download-client', url),
+    addDirectPeer: ip => inv('eagler:add-peer', ip),
+    removeDirectPeer: ip => inv('eagler:remove-peer', ip),
+    modsList: () => inv('eagler:mods-list'),
+    modsInstallBuiltin: id => inv('eagler:mods-install-builtin', id),
+    modsInstallUrl: url => inv('eagler:mods-install-url', url),
+    modsImportFile: () => inv('eagler:mods-import-file'),
+    modsToggle: (id, enabled) => inv('eagler:mods-toggle', id, enabled),
+    modsRemove: id => inv('eagler:mods-remove', id),
+    profiles: () => inv('eagler:profiles'),
+    setVersion: id => inv('eagler:set-version', id),
+    setVersionUrl: (id, url) => inv('eagler:set-version-url', id, url),
+    saveServer: server => inv('eagler:save-server', server),
+    removeServer: id => inv('eagler:remove-server', id),
+    saveWorld: world => inv('eagler:save-world', world),
+    removeWorld: id => inv('eagler:remove-world', id)
+  },
+  roblox: {
+    friends: force => inv('roblox:friends', !!force)
   },
   openInDefaultBrowser: (id, url) => inv('page:open-in-default-browser', id, url),
   storeSet: (k, v) => ipcRenderer.send('store:set', k, v),

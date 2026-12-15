@@ -12,8 +12,10 @@ const {
   sanitizePlayerName,
   validateClientUrl,
   validateRelayUrl,
+  validateLanIp,
   broadcastAddresses,
   DEFAULT_CLIENT_URL,
+  CLIENT_MIRRORS,
   DEFAULT_RELAYS
 } = require('../lib/eagler-lan');
 
@@ -220,4 +222,158 @@ test('canUseLan() === false disables LAN discovery and refreshNetwork toggles it
   lan.refreshNetwork();
   assert.equal(lan.status().lanActive, false);
   assert.deepEqual(lan.status().peers, []);
+});
+
+test('validateLanIp allows private RFC1918 and loopback IPv4 only', () => {
+  assert.equal(validateLanIp('10.0.0.5'), '10.0.0.5');
+  assert.equal(validateLanIp('  192.168.1.42  '), '192.168.1.42');
+  assert.equal(validateLanIp('172.16.0.1'), '172.16.0.1');
+  assert.equal(validateLanIp('172.31.255.254'), '172.31.255.254');
+  assert.equal(validateLanIp('127.0.0.1'), '127.0.0.1');
+
+  assert.equal(validateLanIp('8.8.8.8'), null);
+  assert.equal(validateLanIp('1.1.1.1'), null);
+  assert.equal(validateLanIp('172.15.0.1'), null);
+  assert.equal(validateLanIp('172.32.0.1'), null);
+  assert.equal(validateLanIp('169.254.169.254'), null);
+  assert.equal(validateLanIp('0.0.0.0'), null);
+  assert.equal(validateLanIp('255.255.255.255'), null);
+  assert.equal(validateLanIp('192.168.1.999'), null);
+  assert.equal(validateLanIp('not-an-ip'), null);
+  assert.equal(validateLanIp('10.0.0.1\n'), null);
+  assert.equal(validateLanIp(null), null);
+});
+
+test('directPeers add, remove, persist, deduplicate, and enforce cap of 16', t => {
+  const dir = tempDir(t);
+  const lan = createEaglerLan({ dir, disableSocket: true });
+  t.after(() => lan.close());
+
+  lan.install();
+  assert.ok(lan.addDirectPeer('8.8.8.8').error);
+
+  const added1 = lan.addDirectPeer('10.20.30.40');
+  assert.equal(added1.ok, true);
+  assert.deepEqual(added1.directPeers, ['10.20.30.40']);
+
+  // Duplicate is ignored without error
+  const dup = lan.addDirectPeer('10.20.30.40');
+  assert.equal(dup.ok, true);
+  assert.deepEqual(dup.directPeers, ['10.20.30.40']);
+
+  // Fill up to 16 peers
+  for (let i = 1; i <= 15; i++) {
+    assert.equal(lan.addDirectPeer(`192.168.1.${i}`).ok, true);
+  }
+  assert.equal(lan.status().directPeers.length, 16);
+  assert.ok(lan.addDirectPeer('192.168.1.99').error);
+
+  // Persists across reload
+  const reloaded = createEaglerLan({ dir, disableSocket: true });
+  t.after(() => reloaded.close());
+  assert.equal(reloaded.status().directPeers.length, 16);
+  assert.ok(reloaded.status().directPeers.includes('10.20.30.40'));
+
+  const removed = reloaded.removeDirectPeer('10.20.30.40');
+  assert.equal(removed.ok, true);
+  assert.equal(removed.directPeers.length, 15);
+  assert.equal(removed.directPeers.includes('10.20.30.40'), false);
+});
+
+test('diagnose() repairs corrupt config, fails over relays, and emits warnings', async t => {
+  const dir = tempDir(t);
+  fs.writeFileSync(path.join(dir, 'config.json'), '{not valid json', 'utf8');
+
+  const mockFetch = async url => {
+    if (url.startsWith('https://eaglercraft.com')) {
+      throw new Error('blocked by firewall');
+    }
+    if (url.startsWith('https://relay.deev.is')) {
+      return { ok: false, status: 503 };
+    }
+    if (url.startsWith('https://relay.lax1dude.net')) {
+      await new Promise(r => setTimeout(r, 25));
+      return { ok: true, status: 200 };
+    }
+    if (url.startsWith('https://relay.shhnowisnottheti.me')) {
+      return { ok: true, status: 200 };
+    }
+    return { ok: false, status: 404 };
+  };
+
+  const lan = createEaglerLan({
+    dir,
+    disableSocket: true,
+    canUseLan: () => false,
+    fetchFn: mockFetch
+  });
+  t.after(() => lan.close());
+
+  lan.install();
+  // Corrupt config again right before diagnose to verify repair
+  fs.writeFileSync(path.join(dir, 'config.json'), '<<<corrupt>>>', 'utf8');
+
+  const result = await lan.diagnose();
+  assert.equal(fs.existsSync(path.join(dir, 'mods')), true);
+  assert.equal(fs.existsSync(path.join(dir, 'client')), true);
+  assert.equal(result.clientReachable, false);
+  assert.equal(result.cachedOffline, false);
+  assert.equal(result.relayUrl, DEFAULT_RELAYS[2]);
+  assert.equal(result.relayHealth.length, DEFAULT_RELAYS.length);
+  assert.equal(Array.isArray(result.clientMirrors), true);
+  assert.equal(result.clientMirrors.length, CLIENT_MIRRORS.length);
+
+  const codes = new Set(result.warnings.map(w => w.code));
+  assert.ok(codes.has('config_repaired'));
+  assert.ok(codes.has('relay_failover'));
+  assert.ok(codes.has('client_unreachable'));
+  assert.ok(codes.has('lan_paused_proxy'));
+});
+
+test('downloadClient() saves valid HTML atomically and rejects invalid/non-HTML payloads', async t => {
+  const dir = tempDir(t);
+  const validHtml = '<!DOCTYPE html><html><head><title>Eaglercraft 1.8.8</title></head><body>ok</body></html>';
+
+  const mockFetch = async url => {
+    if (url === 'https://eaglercraft.com/mc/1.8.8/') {
+      return {
+        ok: true,
+        status: 200,
+        headers: new Map(),
+        arrayBuffer: async () => Buffer.from(validHtml, 'utf8')
+      };
+    }
+    if (url === 'https://example.com/not-html.json') {
+      return {
+        ok: true,
+        status: 200,
+        headers: new Map(),
+        arrayBuffer: async () => Buffer.from('{"error":"not html"}', 'utf8')
+      };
+    }
+    return { ok: false, status: 404, headers: new Map(), arrayBuffer: async () => Buffer.alloc(0) };
+  };
+
+  const lan = createEaglerLan({ dir, disableSocket: true, fetchFn: mockFetch });
+  t.after(() => lan.close());
+  lan.install();
+
+  // Rejects non-https URLs
+  assert.ok((await lan.downloadClient('http://eaglercraft.com/mc/1.8.8/')).error);
+  assert.ok((await lan.downloadClient('file:///tmp/client.html')).error);
+
+  // Rejects non-HTML payload
+  assert.ok((await lan.downloadClient('https://example.com/not-html.json')).error);
+
+  // Rejects HTTP 404
+  assert.ok((await lan.downloadClient('https://example.com/missing.html')).error);
+
+  // Succeeds with valid HTML
+  const dl = await lan.downloadClient('https://eaglercraft.com/mc/1.8.8/');
+  assert.equal(dl.ok, true);
+  assert.ok(dl.fileUrl.startsWith('file://'));
+  assert.equal(dl.size, Buffer.byteLength(validHtml, 'utf8'));
+  assert.equal(lan.status().localClientFile, dl.fileUrl);
+  assert.equal(lan.status().cachedOffline, true);
+  assert.equal(fs.existsSync(path.join(dir, 'client', 'eaglercraft-1.8.8.html')), true);
 });
