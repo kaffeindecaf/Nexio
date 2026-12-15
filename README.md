@@ -53,6 +53,12 @@ Start with a built-in theme or write your own CSS, preview it live, and save it 
 
 Open **Settings → Browser proxy** to configure Tor or a custom proxy. The Tor panel shows which route it’s trying, why it switched, and its connection progress.
 
+On a managed network, select **Custom proxy** and enter the protocol, host, and port supplied by the network administrator. Enable the proxy, then use **Proxy sign-in** if the HTTP or HTTPS proxy requires credentials. Nexio keeps those credentials in memory until the proxy changes or the app closes. Use **Check IP** to test the route after signing in.
+
+Roblox lists Web Play Beta for eligible signed-in accounts in the latest Google Chrome on Windows, macOS, and Android. The regular **Play** button uses Roblox Player, which connects separately from Nexio. [Web Play Beta requirements](https://en.help.roblox.com/hc/en-us/articles/56268653893524-Play-Roblox-in-Your-Web-Browser-Web-Play-Beta) · [Roblox Player setup](https://en.help.roblox.com/hc/en-us/articles/204473560-How-to-Install-and-Play-Roblox)
+
+Nexio’s browser proxy carries HTTPS and secure WebSocket traffic. Chromium’s HTTP/3 WebTransport requires a direct route from the browser. For permitted multiplayer traffic on a managed network, use the route provided by the network administrator, such as a system VPN that carries UDP. [Chromium WebTransport proxy handling](https://github.com/chromium/chromium/blob/main/net/quic/dedicated_web_transport_http3_client.cc#L761-L775) · [Roblox guidance for managed networks](https://en.help.roblox.com/hc/en-us/articles/115005744663-Troubleshooting-Education-Networks)
+
 ![Nexio’s Browser proxy settings showing Tor, custom proxy, and automatic Snowflake fallback controls](docs/screenshots/browser-proxy.webp)
 
 ## Everyday tools
@@ -62,7 +68,9 @@ Open **Settings → Browser proxy** to configure Tor or a custom proxy. The Tor 
 | Work across many tabs | Pin, group, search, or sleep tabs. Drag a tab into another Nexio window. |
 | Read and review | Open local and web PDFs, switch to reader mode, or open the reading list with `Ctrl+Shift+L` to search saved pages, add study notes, and schedule reviews. |
 | Resume a class or project | Open Workspaces with `Ctrl+Shift+Y`. Link a saved workspace to a reading-list topic to see its sources and notes, copy source links, and choose which tabs load when you reopen it. |
-| Keep notes beside your work | Open **Notes** from the new-tab page, Bookmark Library, or Site Graph. The shared notepad saves separate tabs, bold and underlined text, and links. Adjust opacity or hide it when you need more space. |
+| Keep notes beside your work | Open **Notes** from the new-tab page, Bookmark Library, or Site Graph. Each sticky note saves its language setting. Choose **Plain text** for regular notes or a language like **Python** for syntax highlighting. Sidebar Quick notes also have a language selector. Use **Tab** to indent and **Shift+Tab** to outdent in code mode. |
+| Talk to Slop | Enable Slop in **Settings → Slop**, then right-click him and choose **Say something**. Choose **Set weather city** to share a manually entered city with the weather provider for this Nexio window. [Weather data by Open-Meteo](https://open-meteo.com/) |
+| Chat beside a page | Open **AI chat** with `Ctrl+Alt+A`, then choose ChatGPT, Gemini, or DeepSeek. Each provider’s web chat runs in your regular Nexio session. Use **Open in a tab** for more room or to sign in. |
 | Capture and inspect | Use the screenshot editor, source viewer, or responsive viewport with phone, tablet, desktop, and custom sizes. |
 | Work with JSON | Open **JSON scratchpad** from the Dev kit (`Ctrl+Shift+D`) or the command palette to validate, format, minify, and copy JSON locally. |
 | Stay focused | Start a focus session, snooze tabs, or use the task manager to inspect memory and CPU. |
@@ -87,14 +95,16 @@ Open **Settings → Browser proxy** to configure Tor or a custom proxy. The Tor 
 
 ### Where site data lives
 
-Regular tabs, incognito tabs, and Google services opened from the profile menu use separate Chromium sessions. Google handles sign-in in its own persistent session. That session runs without Chrome extensions or Nexio password capture.
+Regular tabs, incognito tabs, and the Google session use separate Chromium storage. Nexio opens YouTube, Gmail and Drive in the Google session when you enter their addresses in the address bar. The profile menu opens those services and Google sign-in in the same session. To use that session on another HTTPS site or on a page you reached through a link, right-click its tab and choose **Open in Google session**. The session runs without Chrome extensions or Nexio password capture.
+
+If a site rejects sign-in in an embedded browser, right-click the tab where you started sign-in and choose **Open in default browser**. You can also use **Copy address** and open the page in a supported browser. The sign-in session stays in the browser where you complete it. [Google Account Help](https://support.google.com/accounts/answer/7675428)
 
 ```mermaid
 flowchart LR
     Window["Nexio window"]
     Window --> Regular["Regular tabs"]
     Window --> Private["Incognito tabs"]
-    Window --> Google["Google from the profile menu"]
+    Window --> Google["Google session tabs"]
     Regular --> MainStore["Persistent browsing storage"]
     Private --> MemoryStore["In-memory browsing storage"]
     Google --> GoogleStore["Separate persistent Google storage"]

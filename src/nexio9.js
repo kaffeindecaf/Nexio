@@ -276,54 +276,6 @@ activate = function (t) {
   if (t && t.view && t.ready) t.view.executeJavaScript(NX_PIP_OFF, true).catch(() => { });
 };
 
-/* ------------------------------------------------------------ 6. "switch to tab" suggestions in the address bar */
-const nxBuildSug9 = buildSuggestions;
-buildSuggestions = function (q) {
-  const tabQuery = tabSearchQuery(q);
-  const onlyTabs = tabQuery !== null;
-  if (!onlyTabs) nxBuildSug9(q);
-  const query = (tabQuery ?? q.trim()).toLowerCase();
-  if (!onlyTabs && query.length < 2) return;
-  const terms = onlyTabs ? query.split(/\s+/).filter(Boolean) : [query];
-  const hits = [];
-  for (const tab of tabs) {
-    if ((!onlyTabs && tab === active) || tab.closing ||
-        !!tab.incognito !== !!active?.incognito || !!tab.google !== !!active?.google) continue;
-    const text = `${tab.title || ''} ${tab.internal ? 'emi://' + tab.internal : tab.url || ''}`.toLowerCase();
-    if (!terms.every(term => text.includes(term))) continue;
-    hits.push(tab);
-    if (hits.length === (onlyTabs ? 8 : 3)) break;
-  }
-  const box = $('#suggest'), first = box.querySelector('.sg');
-  const matches = hits.map(tab => ({ kind: 'tab', tab, url: tab.url, title: tab.title }));
-  const rows = hits.map(tab => `<div class="sg tabsw" data-i="0">${tab.favicon ? `<img src="${esc(tab.favicon)}" alt="">` : icon(tab.internal ? 'sparkle' : 'tabs')}<span class="t">${esc(tab.title || tab.url)}</span><span class="u sw">${tab === active ? 'Current tab' : 'Switch to tab'}</span></div>`).join('');
-  if (onlyTabs) {
-    sugg = matches;
-    suggSel = 0;
-    box.innerHTML = rows || '<div class="ts-none" role="status">No matching open tabs</div>';
-    box.classList.add('show');
-  } else {
-    if (!first || !hits.length) return;
-    sugg.splice(1, 0, ...matches);
-    first.insertAdjacentHTML('afterend', rows);
-  }
-  $$('.sg', box).forEach((el, k) => { el.dataset.i = k; el.classList.toggle('sel', k === suggSel); });
-  $$('img', box).forEach(img => img.onerror = () => img.replaceWith(document.createRange().createContextualFragment(icon('tabs'))));
-};
-const nxPickSug9 = pickSuggestion;
-pickSuggestion = function (i, newTab) {
-  const s = sugg[i];
-  if (s && s.kind === 'tab') { $('#suggest').classList.remove('show'); $('#url').blur(); if (tabs.includes(s.tab) && !s.tab.closing) activate(s.tab); return; }
-  return nxPickSug9(i, newTab);
-};
-// clicking a suggestion row goes through pickSuggestion too
-$('#suggest').addEventListener('mousedown', e => {
-  const row = e.target.closest('.sg.tabsw');
-  if (!row) return;
-  e.preventDefault(); e.stopImmediatePropagation();
-  pickSuggestion(+row.dataset.i);
-}, true);
-
 /* ------------------------------------------------------------ settings + palette */
 const nxRenderSettings9 = renderSettings;
 renderSettings = function (el) {
@@ -344,21 +296,3 @@ paletteCommands = function () {
   return [...nxPalette9(), c('Screenshot & annotate', 'camera', 'Ctrl+Shift+S', nxShotEditor), c(S.settings.autoPip ? 'Turn off automatic picture-in-picture' : 'Turn on automatic picture-in-picture', 'pip', '', () => { S.settings.autoPip = !S.settings.autoPip; saveSettings(); toast('Automatic picture-in-picture ' + (S.settings.autoPip ? 'on' : 'off'), 'ok'); }),
     c(S.settings.gestures !== false ? 'Turn off mouse gestures' : 'Turn on mouse gestures', 'gesture', '', () => { S.settings.gestures = S.settings.gestures === false; saveSettings(); toast('Mouse gestures ' + (S.settings.gestures ? 'on' : 'off'), 'ok'); })];
 };
-
-// search-engine suggestions arrive a moment later and rebuild the list: keep the tab rows right under the first row
-const nxTabRow = x => `${x.favicon ? `<img src="${esc(x.favicon)}" alt="">` : icon(x.internal ? 'sparkle' : 'tabs')}<span class="t">${esc(x.title || x.url)}</span><span class="u sw">${icon('tabs')}Switch to tab</span>`;
-new MutationObserver(() => {
-  const box = $('#suggest'), rows = [...$$('.sg', box)];
-  if (!rows.length || rows.length !== sugg.length) return;
-  const idx = sugg.map((s, i) => (s.kind === 'tab' ? i : -1)).filter(i => i >= 0);
-  if (!idx.length) return;
-  const settled = idx.every((i, k) => i === k + 1 && rows[i].classList.contains('tabsw'));
-  if (settled) return;
-  const tabsS = idx.map(i => sugg[i]), tabRows = idx.map(i => rows[i]);
-  const rest = sugg.filter(s => s.kind !== 'tab');
-  sugg.splice(0, sugg.length, rest[0], ...tabsS, ...rest.slice(1));
-  const first = rows.find(r => !tabRows.includes(r));
-  if (first) first.after(...tabRows);
-  tabRows.forEach((r, k) => { r.classList.add('tabsw'); r.innerHTML = nxTabRow(tabsS[k].tab); });
-  $$('.sg', box).forEach((el, k) => { el.dataset.i = k; el.classList.toggle('sel', k === suggSel); });
-}).observe($('#suggest'), { childList: true });

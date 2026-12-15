@@ -185,11 +185,15 @@ function slopSayPythonLesson() {
 }
 const SLOP_WAKE_LINES = [
   'mrrp?', 'oh you’re back', '…five more minutes', 'i wasn’t asleep',
-  'did i miss anything?', 'i had a dream about a very large mouse', 'oh. it’s my shift again.'
+  'did i miss anything?', 'i had a dream about a very large mouse', 'oh. it’s my shift again.',
+  'i was resting my eyes. all two of them.', 'stretch first, crimes later.',
+  'i need a minute. my paws are still booting.', 'where’d the warm spot go?'
 ];
 const SLOP_PET_LINES = [
   'mrrp', 'meow', ':3', 'purr', 'hehe', 'behind the ears, please', 'that was nice.',
-  'one more?', 'i was going to do something, but this is better'
+  'one more?', 'i was going to do something, but this is better',
+  'you got the exact spot.', 'i approve of this use of the mouse.',
+  'okay, now the other ear.', 'this is my happy face. it’s subtle.'
 ];
 const SLOP_CHATTER = [
   ['deadpan', 'i live here now.'],
@@ -221,7 +225,31 @@ const SLOP_CHATTER = [
   ['meow', 'hello? this is the cat speaking.'],
   ['deadpan', 'i put one paw in front of the other. it worked.'],
   ['cheeky', 'i picked this corner myself. good choice, huh?'],
-  ['blep', 'i was told there would be snacks.']
+  ['blep', 'i was told there would be snacks.'],
+  ['stare', 'a loading bar is just a really skinny progress nap.'],
+  ['wag', 'i took the long way around the toolbar. worth it.'],
+  ['shy', 'i practiced saying hello. anyway, hi.'],
+  ['smug', 'you type faster than i can judge. i’ll catch up.'],
+  ['huh', 'do bookmarks feel left out if you never open them?'],
+  ['cheeky', 'i’m saving this particular crumb for later.'],
+  ['blink', 'relax your shoulders. i tried it and fell off the desk.'],
+  ['deadpan', 'all my useful ideas arrive during naps.'],
+  ['happy', 'somewhere out there, a box is waiting to be sat in.'],
+  ['no', 'i checked the calendar. zero appointments for cats.'],
+  ['squint', 'i thought i saw a bird. it was the cursor again.'],
+  ['meow', 'today’s vocal warm-up: mrrp, meow, mrrp.'],
+  ['yes', 'take a sip of water. i’ll supervise my own bowl.'],
+  ['cheeky', 'if you hear typing while you’re away, it’s research.'],
+  ['wag', 'i did one lap of the window. surely that’s a workout.'],
+  ['blep', 'i almost caught a comma. slippery little thing.'],
+  ['happy', 'i found a warm corner. you can have half.'],
+  ['stare', 'there better be a chair on the other side of this screen.'],
+  ['huh', 'how do you keep track of the tab that was just here?'],
+  ['smug', 'i can sit through an entire update without moving.'],
+  ['dizzy', 'i followed the cursor in a circle. you win this round.'],
+  ['shy', 'i brought you a pixel. please pretend it’s a gift.'],
+  ['deadpan', 'i’m on break until the next time i feel like standing.'],
+  ['meow', 'mrrp. that’s the sound of one cat voting yes.']
 ];
 const SLOP_FREQUENT_POSES = ['blink', 'dizzy', 'huh', 'no', 'squint', 'meow'];
 const SLOP_OCCASIONAL_POSES = ['happy', 'shy', 'wag', 'blep', 'cheeky', 'yes', 'goggles', 'smoke'];
@@ -245,8 +273,8 @@ const SLOP_MOODS = [
 const SLOP_SIZE = 112;              // px on screen (the sprites are drawn at 2x)
 const SLOP_STEP_PX = 70;            // walking speed, px per second
 const SLOP_NAP_AFTER = 6 * 60e3;    // no input for this long and he falls asleep
-const SLOP_CHATTER_MIN = 18000;
-const SLOP_CHATTER_MAX = 45000;
+const SLOP_CHATTER_MIN = 14000;
+const SLOP_CHATTER_MAX = 35000;
 const SLOP_BUBBLE_MS = 5000;
 const SLOP_HOME = 150;             // px from the right edge: clear of the new tab's Customize button
 
@@ -254,7 +282,7 @@ const slopReducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const slop = {
   el: null, x: 0, dir: -1, pose: 'deadpan', busyUntil: 0, asleep: false, held: false,
   timers: {}, frame: 0, spriteAnimation: null, spriteLoops: true, reducedMotion: false, treats: 0, audio: null,
-  lastChatter: '', con: 0, devLine: 0, lastDev: 0, siteLine: {}
+  recentChatter: [], weatherCity: '', weatherNext: 0, con: 0, devLine: 0, lastDev: 0, siteLine: {}
 };
 const slopStill = () => slopReducedMotion.matches || +S.settings.animSpeed === 0;
 const slopPick = list => list[Math.floor(Math.random() * list.length)];
@@ -399,9 +427,62 @@ function slopChatterLine() {
   }
   if (roll < .25) {
     const lines = [...SLOP_FACTS, ...SLOP_DEV_TIPS[nxDevExperience()]];
-    return ['smug', slopPick(lines.filter(line => line !== slop.lastChatter))];
+    return ['smug', slopPick(lines.filter(line => !slop.recentChatter.includes(line)))];
   }
-  return slopPick(SLOP_CHATTER.filter(([, line]) => line !== slop.lastChatter));
+  return slopPick(SLOP_CHATTER.filter(([, line]) => !slop.recentChatter.includes(line)));
+}
+function slopTalk() {
+  const [pose, line] = slopChatterLine();
+  slop.recentChatter.push(line);
+  if (slop.recentChatter.length > 8) slop.recentChatter.shift();
+  nxSlopSay(line);
+  slopPose(pose, SLOP_BUBBLE_MS);
+}
+
+function slopWeatherAllowed() {
+  return slop.el && !S.win?.incognito && !active?.incognito && !active?.google &&
+    !(S.settings.vpn?.enabled && S.settings.vpn.mode === 'tor');
+}
+
+async function slopSayWeather(automatic = false) {
+  if (!slopWeatherAllowed() || !slop.weatherCity) return;
+  const city = slop.weatherCity, tab = active;
+  slop.weatherNext = Date.now() + 35 * 60_000;
+  const data = await api.slopWeather(city).catch(() => null);
+  if (!slopWeatherAllowed() || city !== slop.weatherCity || tab !== active) return;
+  if (!data || data.error) {
+    if (!automatic) toast(data?.error || 'Weather is unavailable right now.', 'err');
+    return;
+  }
+  if (automatic && (document.hidden || slop.asleep || !$('.slop-bubble', slop.el).hidden)) return;
+  const conditions = data.conditions ? ` and ${data.conditions}` : '';
+  const line = `${data.place} has ${data.temperature}°C${conditions}.`;
+  const remark = data.conditions === 'rain' ? ' the window seat is mine.' :
+    data.conditions === 'snow' ? ' my paws are staying indoors.' :
+    data.temperature >= 24 ? ' i call dibs on the fan.' : ' sounds like nap weather.';
+  slopWake(true);
+  nxSlopSay(line + remark + ' (Open-Meteo)', 8500);
+  slopPose('happy', 8500);
+}
+
+async function slopChooseWeather() {
+  if (!slopWeatherAllowed()) return;
+  const fields = await modal('Slop’s weather', [{
+    label: 'City and country to share with Open-Meteo', placeholder: 'City, country', value: slop.weatherCity
+  }], 'Show weather');
+  if (!fields || !slopWeatherAllowed()) return;
+  const [city] = fields;
+  if (city.length < 2 || city.length > 80) return toast('Enter a city name under 81 characters.', 'err');
+  if (city !== slop.weatherCity) await api.slopWeather(null).catch(() => null);
+  if (!slopWeatherAllowed()) return;
+  slop.weatherCity = city;
+  await slopSayWeather();
+}
+
+function slopStopWeather() {
+  slop.weatherCity = '';
+  slop.weatherNext = 0;
+  void api.slopWeather(null).catch(() => null);
 }
 function slopScheduleChatter() {
   if (S.settings.slopFacts === false) {
@@ -417,12 +498,8 @@ function slopScheduleChatter() {
       $('.dev-egg[open]') || !$('.slop-bubble', slop.el).hidden || Date.now() < slop.busyUntil;
     if (!quiet && !(document.hasFocus() && slopSayPythonLesson())) {
       if (slopHungry() && Math.random() < .45) slopBeg();
-      else {
-        const [pose, line] = slopChatterLine();
-        slop.lastChatter = line;
-        nxSlopSay(line);
-        slopPose(pose, SLOP_BUBBLE_MS);
-      }
+      else if (slopWeatherAllowed() && slop.weatherCity && Date.now() >= slop.weatherNext) void slopSayWeather(true);
+      else slopTalk();
     }
     slopScheduleChatter();
   });
@@ -546,6 +623,12 @@ function slopMenu(e) {
   showMenu(null, [
     { icon: 'music', label: 'Dance', run: () => nxSlopCommand('dance') },
     { icon: 'smile', label: 'Pet', run: () => nxSlopCommand('pet') },
+    { icon: 'smile', label: 'Say something', run: () => { slopWake(true); slopTalk(); } },
+    ...(slopWeatherAllowed() ? [
+      ...(slop.weatherCity ? [{ icon: 'sun', label: 'Tell me the weather', run: () => slopSayWeather() }] : []),
+      { icon: 'globe', label: slop.weatherCity ? 'Change weather city…' : 'Set weather city…', run: slopChooseWeather },
+      ...(slop.weatherCity ? [{ icon: 'x', label: 'Turn weather off', run: slopStopWeather }] : [])
+    ] : []),
     { icon: 'cookie', label: slopHungry() ? 'Give a cookie (he’s hungry)' : 'Give a cookie', run: () => nxSlopCommand('cookie') },
     { icon: 'pin', label: 'Come here', run: () => nxSlopCommand('come') },
     slop.asleep ? { icon: 'sun', label: 'Wake up', run: () => nxSlopCommand('wake') } : { icon: 'moon', label: 'Take a nap', run: () => nxSlopCommand('nap') },

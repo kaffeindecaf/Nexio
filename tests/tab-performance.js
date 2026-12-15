@@ -81,6 +81,15 @@ async function checkTabs(lazyRestore, fixtureUrl, tabCount, pinnedUrls, launched
     S.settings.adblock = true;
     saveSettings();
     await waitFor(async () => !(await fetchAd()), 'Enabling the ad blocker should load the cached rules');
+
+    urlInput.focus();
+    urlInput.value = '@tabs background';
+    buildSuggestions(urlInput.value);
+    await Promise.resolve();
+    check(sugg.length === 1 && sugg[0]?.tab === background, 'The first tab-only suggestion should match its row');
+    check($('#suggest .sg')?.dataset.i === '0', 'The first tab result should use index zero');
+    urlInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await waitFor(() => active === background && background.ready && !background.loading, 'Enter should switch to the tab-only result');
   }
   return { awakeAtRestore, firstTabReadyMs, launchToFirstTabMs, workingSetMiB };
 }

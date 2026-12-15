@@ -359,21 +359,24 @@ $('#url').addEventListener('input', () => {
   const q = $('#url').value.trim();
   const seq = ++nxSugSeq;
   if (!S.settings.searchSuggest || active?.incognito || active?.google || !q || tabSearchQuery(q) !== null || /^[a-z]+:\/\//i.test(q) || q.length > 120) return;
+  const tab = active;
+  const searchEngine = S.settings.searchEngine;
   debounce('sug', async () => {
-    if (seq !== nxSugSeq || $('#url').value.trim() !== q || active?.incognito || active?.google) return;
-    const list = await api.suggest(q, active && active.incognito).catch(() => []);
-    if (seq !== nxSugSeq || $('#url').value.trim() !== q || !$('#suggest').classList.contains('show') || !list.length) return;
-    const engine = (ENGINES[S.settings.searchEngine] || ENGINES.google);
+    const stillCurrent = () => seq === nxSugSeq && active === tab && !active?.incognito && !active?.google && $('#url').value.trim() === q &&
+      S.settings.searchSuggest && S.settings.searchEngine === searchEngine && $('#suggest').classList.contains('show') &&
+      document.activeElement === $('#url') && suggSel === 0;
+    if (!stillCurrent()) return;
+    const list = await api.suggest(q, false).catch(() => []);
+    if (!stillCurrent() || !list.length) return;
+    const engine = ENGINES[searchEngine] || ENGINES.google;
     const extra = list.filter(s => s.toLowerCase() !== q.toLowerCase() && !sugg.some(x => x.kind === 'search' && x.title === s)).slice(0, 5)
       .map(s => ({ kind: 'search', url: engine.url.replace('%s', encodeURIComponent(s)), title: s, sug: true }));
     if (!extra.length) return;
-    sugg = [sugg[0], ...extra, ...sugg.slice(1)].slice(0, 10);
-    const box = $('#suggest');
-    box.innerHTML = sugg.map((s, i) => {
-      const ic = s.kind === 'search' ? icon('search') : s.kind === 'go' ? icon('fwd') : s.kind === 'bookmark' ? icon('star') : s.kind === 'internal' ? icon('sparkle') : (s.fav ? `<img src="${esc(s.fav)}" alt="">` : icon('history'));
-      const title = s.kind === 'search' && !s.sug ? `${esc(s.title)} <span style="color:var(--muted)">— ${esc(engine.name)} search</span>` : esc(s.title || s.url);
-      return `<div class="sg ${i === suggSel ? 'sel' : ''} ${s.sug ? 'sug' : ''}" data-i="${i}" style="${s.sug ? `animation-delay:${dur(i * 20)}ms` : 'animation:none'}">${ic}<span class="t">${title}</span>${s.kind !== 'search' && s.kind !== 'go' ? `<span class="u">${esc(s.url)}</span>` : ''}</div>`;
-    }).join('');
+    const [first, ...others] = sugg;
+    const tabs = others.filter(item => item.kind === 'tab');
+    const pages = others.filter(item => item.kind !== 'tab');
+    sugg = [first, ...tabs, ...extra, ...pages].slice(0, 10);
+    renderSuggestions();
   }, 110);
 });
 

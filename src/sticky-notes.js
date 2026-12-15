@@ -65,6 +65,25 @@ function renderNoteRuns(editor, runs) {
   }
 }
 
+function replaceNoteText(runs, text) {
+  const original = runs.map(run => run.text).join('');
+  if (text === original) return runs;
+  let start = 0, end = 0;
+  const shared = Math.min(text.length, original.length);
+  while (start < shared && text[start] === original[start]) start++;
+  while (start + end < shared && text[text.length - end - 1] === original[original.length - end - 1]) end++;
+  function sliceRuns(from, to) {
+    let offset = 0;
+    return runs.flatMap(run => {
+      const part = run.text.slice(Math.max(0, from - offset), Math.max(0, to - offset));
+      offset += run.text.length;
+      return part ? [{ ...run, text: part }] : [];
+    });
+  }
+  const inserted = text.slice(start, text.length - end);
+  return [...sliceRuns(0, start), ...(inserted ? [{ text: inserted }] : []), ...sliceRuns(original.length - end, original.length)];
+}
+
 class StickyNotesPanel {
   constructor() {
     this.root = document.createElement('aside');
@@ -81,11 +100,22 @@ class StickyNotesPanel {
           <button type="button" class="icon-btn" data-note="underline" aria-label="Underline" aria-pressed="false" title="Underline (Ctrl+U)"><u>U</u></button>
           <button type="button" class="icon-btn" data-note="link" aria-label="Add link" title="Add link (Ctrl+K)">${icon('notelink')}</button>
           <button type="button" class="icon-btn" data-note="delete" aria-label="Delete note" title="Delete note">${icon('trash')}</button></div>
+        <div class="note-mode"><label>Language <select class="note-language">${noteLanguageOptions()}</select></label></div>
         <div class="note-editor" role="textbox" aria-label="Note text" aria-multiline="true" contenteditable="true" spellcheck="true"></div>
+        <textarea class="note-source" aria-label="Note code" placeholder="Write code…" rows="8"></textarea>
       </div>
       <p class="note-empty" hidden>Create a note to start writing.</p>
       <footer class="note-status"><span role="status" aria-live="polite"></span><button class="btn sm" type="button" data-note="copy" hidden>Save a copy</button></footer>`;
     this.editor = $('.note-editor', this.root);
+    this.source = $('.note-source', this.root);
+    this.language = $('.note-language', this.root);
+    this.codeEditor = bindNoteTextarea(this.source, () => this.language.value);
+    this.language.onchange = () => {
+      if (this.mode === 'plain') this.codeRuns = noteEditorRuns(this.editor);
+      this.showMode(this.language.value, this.readRuns());
+      this.queueSave();
+    };
+    this.source.oninput = () => this.queueSave();
     this.title = $('.note-title', this.root);
     this.tabs = $('[role=tablist]', this.root);
     this.status = $('[role=status]', this.root);
@@ -136,7 +166,7 @@ class StickyNotesPanel {
     if (this.request !== request || !stickyNotesAllowed()) return;
     this.initialized = true;
     this.root.hidden = false;
-    (this.selected ? this.editor : $('[data-note=add]', this.root)).focus({ preventScroll: true });
+    (this.selected ? (this.mode === 'plain' ? this.editor : this.source) : $('[data-note=add]', this.root)).focus({ preventScroll: true });
   }
 
   hide(restoreFocus = true) {
@@ -153,12 +183,29 @@ class StickyNotesPanel {
     sheet.hidden = !note;
     $('.note-empty', this.root).hidden = !!note;
     this.title.value = note?.title || '';
-    renderNoteRuns(this.editor, note?.runs);
+    this.showMode(note?.language || 'plain', note?.runs || []);
     this.tabs.innerHTML = this.notes.map(item => `<button role="tab" type="button" id="note-tab-${esc(item.id)}" aria-controls="note-sheet" aria-selected="${item === note}"
       tabindex="${item === note ? '0' : '-1'}" data-note-tab="${esc(item.id)}">${esc(item.title || 'Untitled')}</button>`).join('');
     if (note) sheet.setAttribute('aria-labelledby', `note-tab-${note.id}`);
     this.copy.hidden = true;
     this.status.textContent = '';
+  }
+
+  readRuns() {
+    return this.mode === 'plain' ? noteEditorRuns(this.editor) : replaceNoteText(this.codeRuns, this.source.value);
+  }
+
+  showMode(mode, runs) {
+    this.mode = this.language.value = mode;
+    const coding = mode !== 'plain';
+    this.editor.hidden = coding;
+    this.codeEditor.surface.hidden = !coding;
+    for (const button of $$('[data-note=bold], [data-note=underline], [data-note=link]', this.root)) button.disabled = coding;
+    if (coding) {
+      this.codeRuns = runs;
+      this.source.value = runs.map(run => run.text).join('');
+      this.codeEditor.refresh();
+    } else renderNoteRuns(this.editor, runs);
   }
 
   updateTabTitle() {
@@ -188,7 +235,7 @@ class StickyNotesPanel {
     this.timer = setTimeout(() => { void this.save(); }, 280);
   }
 
-  draft() { return { title: this.title.value, runs: noteEditorRuns(this.editor) }; }
+  draft() { return { title: this.title.value, language: this.mode, runs: this.readRuns() }; }
 
   async save() {
     clearTimeout(this.timer);
@@ -301,7 +348,14 @@ class StickyNotesPanel {
       const next = event.key === 'Home' ? 0 : event.key === 'End' ? length - 1 : (at + (event.key === 'ArrowLeft' ? -1 : 1) + length) % length;
       return this.selectTab(this.notes[next].id);
     }
-    if (!(event.ctrlKey || event.metaKey) || event.target !== this.editor) return;
+    if (event.target !== this.editor) return;
+    if (event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey && !event.isComposing) {
+      event.preventDefault();
+      event.stopPropagation();
+      document.execCommand('insertText', false, '\t');
+      return;
+    }
+    if (!(event.ctrlKey || event.metaKey)) return;
     const key = event.key.toLowerCase();
     if (key === 'b' || key === 'u') event.stopPropagation();
     if (key === 'k') { event.preventDefault(); event.stopPropagation(); await this.insertLink(); }

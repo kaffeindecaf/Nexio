@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { proxyEndpoint, setFixedProxy } = require('../lib/proxy-settings');
+const { proxyEndpoint, matchesProxyChallenge, setFixedProxy } = require('../lib/proxy-settings');
 
 test('accepts one proxy endpoint with an explicit port', () => {
   assert.deepEqual(proxyEndpoint('socks5', '2001:0db8::1', '01080'), {
@@ -37,6 +37,16 @@ test('checks every session before its explicit bypass can take effect', async ()
       '<-loopback>;127.0.0.1', 'close'
     ]);
   }
+});
+
+test('proxy credentials are scoped to a matching HTTP or HTTPS proxy challenge', () => {
+  const endpoint = proxyEndpoint('https', '[::1]', 8443);
+  const challenge = { isProxy: true, host: '0:0:0:0:0:0:0:1', port: 8443 };
+  assert.equal(matchesProxyChallenge(endpoint, challenge), true);
+  assert.equal(matchesProxyChallenge(endpoint, { ...challenge, isProxy: false }), false);
+  assert.equal(matchesProxyChallenge(endpoint, { ...challenge, host: 'example.com' }), false);
+  assert.equal(matchesProxyChallenge(endpoint, { ...challenge, port: 8444 }), false);
+  assert.equal(matchesProxyChallenge(proxyEndpoint('socks5', '::1', 8443), challenge), false);
 });
 
 test('rejects direct or unexpected routes before applying a bypass', async () => {

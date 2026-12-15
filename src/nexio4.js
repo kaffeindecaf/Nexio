@@ -300,7 +300,8 @@ $('#url').addEventListener('keydown', e => {
 $('#url').addEventListener('focus', async () => {
   let t = '';
   try { t = (await navigator.clipboard.readText() || '').trim(); } catch { return; }
-  if (!/^https?:\/\/\S+$/i.test(t) || t.length > 1000 || (active && t === active.url) || $('#url').value.trim() !== (active && !active.internal ? active.url : '')) return;
+  if (document.activeElement !== $('#url') || !/^https?:\/\/\S+$/i.test(t) || t.length > 1000 ||
+      (active && t === active.url) || $('#url').value.trim() !== (active && !active.internal ? active.url : '')) return;
   sugg = [{ kind: 'paste', url: t, title: t }];
   suggSel = 0;
   const box = $('#suggest');

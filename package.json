@@ -1,7 +1,7 @@
 {
   "name": "nexio",
   "productName": "Nexio",
-  "version": "2.10.0",
+  "version": "2.12.0",
   "description": "Nexio",
   "main": "main.js",
   "author": "emilio p",
@@ -104,6 +104,7 @@
   "dependencies": {
     "@ghostery/adblocker": "^2.20.3",
     "adm-zip": "0.6.1",
+    "lowlight": "^3.3.0",
     "openpgp": "6.3.3",
     "qrcode": "^1.5.4",
     "semver": "7.8.6"

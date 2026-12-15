@@ -1344,6 +1344,14 @@ button.sb-item#sb-ads { cursor: pointer; }
 #sb-panel-title { flex: 1; overflow: hidden; text-overflow: ellipsis; }
 #sb-views { flex: 1; position: relative; min-height: 0; }
 #sb-panel-pop[hidden] { display: none; }
+.ai-sidebar { position: absolute; inset: 0; display: flex; flex-direction: column; min-height: 0; }
+.ai-sidebar [hidden] { display: none; }
+.ai-sidebar-toolbar { display: flex; align-items: center; gap: 8px; padding: 6px 9px; border-bottom: 1px solid var(--border); }
+.ai-sidebar-toolbar select { max-width: 58%; min-width: 0; height: 29px; }
+.ai-sidebar-origin { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
+.ai-sidebar-page { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; }
+.ai-sidebar-status { margin: 0; padding: 12px; text-align: center; color: var(--muted); }
+.ai-sidebar-guest { display: flex; flex: 1; width: 100%; min-height: 0; }
 .site-graph { position: absolute; inset: 0; display: flex; flex-direction: column; min-height: 0; background: var(--panel); }
 .site-graph [hidden] { display: none; }
 .graph-board-row, .graph-toolbar { display: flex; align-items: center; flex: none; gap: 7px; padding: 7px 9px; border-bottom: 1px solid var(--border); }
@@ -1800,7 +1808,8 @@ html.theme-fading::view-transition-new(root) { animation: nx-theme-fade var(--th
 /* ---------------- notes */
 #sb-notes { position: absolute; inset: 0; display: none; flex-direction: column; }
 #sb-notes.on { display: flex; animation: fade-in var(--d2) ease; }
-#sb-notes textarea { flex: 1; resize: none; border: 0; outline: 0; background: transparent; padding: 14px; font: 14px/1.6 var(--font); user-select: text; }
+#sb-notes .note-code-surface { flex: 1; }
+#sb-notes .note-code-surface :is(textarea, pre) { padding: 14px; }
 .notes-foot { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
 
 /* =====================================================================
