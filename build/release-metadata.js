@@ -12,7 +12,7 @@ async function writeReleaseMetadata(directory, version, tag) {
     throw new Error('The release tag must match the version in package.json');
   }
 
-  const packages = Object.entries(releasePackageNames(version)).filter(([target]) => target !== 'windows-portable-x64');
+  const packages = Object.entries(releasePackageNames(version));
   const assets = {};
   for (const [target, name] of packages) {
     const stream = createReadStream(path.join(directory, name));

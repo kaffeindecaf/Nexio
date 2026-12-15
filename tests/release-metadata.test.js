@@ -11,6 +11,7 @@ const { writeReleaseMetadata } = require('../build/release-metadata');
 const version = '2.9.1';
 const assets = {
   'windows-nsis-x64': 'Nexio-Setup.exe',
+  'windows-portable-x64': 'Nexio.exe',
   'linux-appimage-x64': 'Nexio-2.9.1.AppImage',
   'linux-tar-x64': 'Nexio-2.9.1.tar.gz',
   'macos-dmg-universal': 'Nexio-2.9.1-mac.dmg'

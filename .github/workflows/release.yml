@@ -40,13 +40,13 @@ jobs:
         run: node build/embed-error-reporting-endpoint.js
       # These releases have publisher-signed metadata and a Windows installer without Authenticode.
       - name: Build the Windows installer without Authenticode
-        if: github.ref_type != 'tag' || contains(fromJSON('["v2.10.0", "v2.11.0", "v2.11.1", "v2.11.2", "v2.12.0"]'), github.ref_name)
+        if: github.ref_type != 'tag' || contains(fromJSON('["v2.10.0", "v2.11.0", "v2.11.1", "v2.11.2", "v2.12.0", "v2.12.1"]'), github.ref_name)
         run: |
           npm run dist
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run dist:portable
       - name: Build and verify the signed installer
-        if: github.ref_type == 'tag' && !contains(fromJSON('["v2.10.0", "v2.11.0", "v2.11.1", "v2.11.2", "v2.12.0"]'), github.ref_name)
+        if: github.ref_type == 'tag' && !contains(fromJSON('["v2.10.0", "v2.11.0", "v2.11.1", "v2.11.2", "v2.12.0", "v2.12.1"]'), github.ref_name)
         env:
           WIN_CSC_LINK: ${{ secrets.WINDOWS_CERT }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
@@ -177,7 +177,7 @@ jobs:
           channel=(--latest)
           if [[ "$version" == *-* ]]; then channel=(--prerelease --latest=false); fi
           notes=()
-          if [[ "$version" == '2.10.0' || "$version" == '2.11.0' || "$version" == '2.11.1' || "$version" == '2.11.2' || "$version" == '2.12.0' ]]; then
+          if [[ "$version" == '2.10.0' || "$version" == '2.11.0' || "$version" == '2.11.1' || "$version" == '2.11.2' || "$version" == '2.12.0' || "$version" == '2.12.1' ]]; then
             notes=(--notes 'Nexio signs the update manifest and checksums with its OpenPGP key. The Windows executables have no Authenticode signature. The macOS app uses ad hoc signing.')
           fi
           gh release create "$RELEASE_TAG" --verify-tag --title "Nexio $version" --generate-notes "${channel[@]}" "${notes[@]}" \
