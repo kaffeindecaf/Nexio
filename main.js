@@ -175,6 +175,12 @@ if (gotLock) {
     stopWindowsCrashWatch();
     errorReporting.record('main-crash', 'uncaught-exception', { scheduleUpload: false });
   });
+  process.on('unhandledRejection', reason => {
+    console.error('[nexio] Unhandled rejection:', reason instanceof Error ? reason.message : String(reason));
+  });
+  process.on('uncaughtException', error => {
+    console.error('[nexio] Uncaught exception:', error?.stack || error?.message || String(error));
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -393,7 +399,7 @@ function createWindow() {
 
 /** Shared by every Nexio window: window-state events and the webview/navigation lockdown. */
 function hardenShell(w) {
-  const state = () => sendTo(w, 'win-state', { maximized: w.isMaximized(), fullscreen: w.isFullScreen() });
+  const state = () => { if (!w.isDestroyed()) sendTo(w, 'win-state', { maximized: w.isMaximized(), fullscreen: w.isFullScreen() }); };
   ['maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen'].forEach(ev => w.on(ev, state));
   // Frameless windows can lose their acrylic/mica after maximize or restore (electron#46753); set it again.
   if (IS_WIN) {
@@ -460,7 +466,10 @@ function createExtraWindow({ urls = [], incognito = false, x, y, width, height }
   winInit.set(w.webContents.id, { urls: urls.filter(u => isAllowedTabUrl(u)).slice(0, 50), incognito: !!incognito });
   hardenShell(w);
   showShell(w, true);
-  w.loadFile(path.join(__dirname, 'src', 'index.html'));
+  w.loadFile(path.join(__dirname, 'src', 'index.html')).catch(error => {
+    if (w.isDestroyed() || error?.code === 'ERR_ABORTED') return;
+    log('Could not load extra browser shell', error?.code || error?.name);
+  });
   w.on('closed', () => onShellClosed(w));
   return w;
 }
@@ -1366,6 +1375,7 @@ app.on('web-contents-created', (_e, wc) => {
   });
   // themed right-click menu: hand the details to the shell, which draws it
   wc.on('context-menu', (_ev, p) => {
+    if (wc.isDestroyed()) return;
     const menu = {
       wcId: wc.id, x: p.x, y: p.y, linkURL: p.linkURL, linkText: p.linkText, srcURL: p.srcURL, mediaType: p.mediaType,
       isEditable: p.isEditable, editFlags: p.editFlags, selectionText: p.selectionText, misspelledWord: p.misspelledWord,
@@ -1421,6 +1431,11 @@ app.on('child-process-gone', (_event, { type, reason }) => {
 /*  IPC — only the Nexio window itself may talk to the main process    */
 /* ------------------------------------------------------------------ */
 const trusted = e => isShell(e.sender) && e.senderFrame === e.sender.mainFrame && e.senderFrame.url === SHELL_URL;
+const dialogOwner = e => {
+  const w = BrowserWindow.fromWebContents(e.sender);
+  if (w && !w.isDestroyed()) return w;
+  return alive() ? win : null;
+};
 const handle = (ch, fn) => ipcMain.handle(ch, (e, ...a) => { if (!trusted(e)) throw new Error('blocked'); return fn(e, ...a); });
 
 handle('google:open', (e, action) => {
@@ -1528,12 +1543,14 @@ handle('pw:copy-text', (_e, text) => {
 });
 handle('pw:never', () => { pwGuard(); return vault.neverList(); });
 handle('pw:never-remove', (_e, o) => { pwGuard(); vault.removeNever(o); return true; });
-handle('pw:import', async () => {
+handle('pw:import', async e => {
   pwGuard();
-  const r = await dialog.showOpenDialog(win, { title: 'Import passwords (CSV from Chrome, Edge, Firefox…)', properties: ['openFile'], filters: [{ name: 'CSV', extensions: ['csv'] }] });
+  const owner = dialogOwner(e);
+  if (!owner) return null;
+  const r = await dialog.showOpenDialog(owner, { title: 'Import passwords (CSV from Chrome, Edge, Firefox…)', properties: ['openFile'], filters: [{ name: 'CSV', extensions: ['csv'] }] });
   if (r.canceled || !r.filePaths[0]) return null;
   pwGuard();
-  try { return { count: vault.importCsv(fs.readFileSync(r.filePaths[0], 'utf8')) }; } catch (e) { return { error: e.message }; }
+  try { return { count: vault.importCsv(fs.readFileSync(r.filePaths[0], 'utf8')) }; } catch (err) { return { error: err.message }; }
 });
 handle('pw:export', async e => {
   pwGuard();
@@ -1551,8 +1568,13 @@ handle('pw:export', async e => {
   const r = await dialog.showSaveDialog(window, { defaultPath: 'nexio-passwords.csv', filters: [{ name: 'CSV', extensions: ['csv'] }] });
   if (r.canceled || !r.filePath) return false;
   pwGuard();
-  fs.writeFileSync(r.filePath, vault.exportCsv(), { mode: 0o600 });
-  return true;
+  try {
+    fs.writeFileSync(r.filePath, vault.exportCsv(), { mode: 0o600 });
+    return true;
+  } catch (err) {
+    log('Could not export passwords', err?.code || err?.name);
+    return false;
+  }
 });
 handle('pw:answer-fill', (e, id, account) => {
   const pending = pendingFills.get(id);
@@ -1673,7 +1695,9 @@ handle('net:suggest', async (_e, q, incognito) => {
   const t = setTimeout(() => ctl.abort(), 1500);
   try {
     const r = await session.fromPartition(PART_MAIN).fetch(mk(encodeURIComponent(q.trim())), { signal: ctl.signal, cache: 'no-store', credentials: 'omit' });
-    const j = JSON.parse(await r.text());
+    const text = await r.text();
+    if (text.length > 256 * 1024) return [];
+    const j = JSON.parse(text);
     return (Array.isArray(j) && Array.isArray(j[1]) ? j[1] : []).filter(x => typeof x === 'string').slice(0, 6);
   } catch { return []; } finally { clearTimeout(t); }
 });
@@ -1968,14 +1992,18 @@ handle('dl', async (e, action, id, started, retryTab) => {
   if (action === 'resume' && item.canResume()) item.resume();
 });
 
-handle('settings:export', async (_e, json) => {
-  const r = await dialog.showSaveDialog(win, { defaultPath: 'nexio-settings.json', filters: [{ name: 'JSON', extensions: ['json'] }] });
+handle('settings:export', async (e, json) => {
+  if (typeof json !== 'string' || json.length > 5 * 1024 * 1024) return false;
+  const owner = dialogOwner(e);
+  if (!owner) return false;
+  const r = await dialog.showSaveDialog(owner, { defaultPath: 'nexio-settings.json', filters: [{ name: 'JSON', extensions: ['json'] }] });
   if (r.canceled || !r.filePath) return false;
-  fs.writeFileSync(r.filePath, json);
-  return true;
+  try { fs.writeFileSync(r.filePath, json); return true; } catch { return false; }
 });
-handle('settings:import', async () => {
-  const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }] });
+handle('settings:import', async e => {
+  const owner = dialogOwner(e);
+  if (!owner) return null;
+  const r = await dialog.showOpenDialog(owner, { properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }] });
   if (r.canceled || !r.filePaths[0]) return null;
   // bounded before reading, prototype keys dropped, nesting and list sizes limited (NX-08)
   try {
@@ -2024,32 +2052,45 @@ handle('backup:purge', async e => {
 
 // files the user picks for customization
 const IMG_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'svg'];
-handle('pick:image', async () => {
-  const r = await dialog.showOpenDialog(win, { title: 'Choose a background', properties: ['openFile'], filters: [{ name: 'Images & video', extensions: [...IMG_EXT, 'mp4', 'webm'] }] });
+handle('pick:image', async e => {
+  const owner = dialogOwner(e);
+  if (!owner) return null;
+  const r = await dialog.showOpenDialog(owner, { title: 'Choose a background', properties: ['openFile'], filters: [{ name: 'Images & video', extensions: [...IMG_EXT, 'mp4', 'webm'] }] });
   if (r.canceled || !r.filePaths[0]) return null;
-  const dir = path.join(app.getPath('userData'), 'backgrounds');
-  fs.mkdirSync(dir, { recursive: true });
-  const dst = path.join(dir, 'bg-' + Date.now() + path.extname(r.filePaths[0]).toLowerCase());
-  fs.copyFileSync(r.filePaths[0], dst);
-  return pathToFileURL(dst).href;
+  try {
+    const dir = path.join(app.getPath('userData'), 'backgrounds');
+    fs.mkdirSync(dir, { recursive: true });
+    const dst = path.join(dir, 'bg-' + Date.now() + path.extname(r.filePaths[0]).toLowerCase());
+    fs.copyFileSync(r.filePaths[0], dst);
+    return pathToFileURL(dst).href;
+  } catch { return null; }
 });
-handle('pick:cursor', async () => {
-  const r = await dialog.showOpenDialog(win, { title: 'Choose a cursor image', properties: ['openFile'], filters: [{ name: 'Cursor', extensions: ['png', 'cur', 'ico', 'svg', 'gif', 'webp'] }] });
+handle('pick:cursor', async e => {
+  const owner = dialogOwner(e);
+  if (!owner) return null;
+  const r = await dialog.showOpenDialog(owner, { title: 'Choose a cursor image', properties: ['openFile'], filters: [{ name: 'Cursor', extensions: ['png', 'cur', 'ico', 'svg', 'gif', 'webp'] }] });
   if (r.canceled || !r.filePaths[0]) return null;
-  const f = r.filePaths[0];
-  if (fs.statSync(f).size > 512 * 1024) return { error: 'That image is too big — use one under 512 KB (ideally 32×32 px).' };
-  const ext = path.extname(f).slice(1).toLowerCase();
-  const mime = { png: 'image/png', cur: 'image/x-icon', ico: 'image/x-icon', svg: 'image/svg+xml', gif: 'image/gif', webp: 'image/webp' }[ext];
-  return { url: `data:${mime};base64,${fs.readFileSync(f).toString('base64')}` };
+  try {
+    const f = r.filePaths[0];
+    if (fs.statSync(f).size > 512 * 1024) return { error: 'That image is too big — use one under 512 KB (ideally 32×32 px).' };
+    const ext = path.extname(f).slice(1).toLowerCase();
+    const mime = { png: 'image/png', cur: 'image/x-icon', ico: 'image/x-icon', svg: 'image/svg+xml', gif: 'image/gif', webp: 'image/webp' }[ext];
+    if (!mime) return { error: 'Unsupported cursor image format.' };
+    return { url: `data:${mime};base64,${fs.readFileSync(f).toString('base64')}` };
+  } catch { return { error: 'Could not read that cursor image.' }; }
 });
-handle('pick:font', async () => {
-  const r = await dialog.showOpenDialog(win, { title: 'Choose a font file', properties: ['openFile'], filters: [{ name: 'Fonts', extensions: ['ttf', 'otf', 'woff', 'woff2'] }] });
+handle('pick:font', async e => {
+  const owner = dialogOwner(e);
+  if (!owner) return null;
+  const r = await dialog.showOpenDialog(owner, { title: 'Choose a font file', properties: ['openFile'], filters: [{ name: 'Fonts', extensions: ['ttf', 'otf', 'woff', 'woff2'] }] });
   if (r.canceled || !r.filePaths[0]) return null;
-  const dir = path.join(app.getPath('userData'), 'fonts');
-  fs.mkdirSync(dir, { recursive: true });
-  const dst = path.join(dir, path.basename(r.filePaths[0]));
-  fs.copyFileSync(r.filePaths[0], dst);
-  return { url: pathToFileURL(dst).href, family: path.basename(dst).replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ') };
+  try {
+    const dir = path.join(app.getPath('userData'), 'fonts');
+    fs.mkdirSync(dir, { recursive: true });
+    const dst = path.join(dir, path.basename(r.filePaths[0]));
+    fs.copyFileSync(r.filePaths[0], dst);
+    return { url: pathToFileURL(dst).href, family: path.basename(dst).replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ') };
+  } catch { return null; }
 });
 
 const previewCaptures = new WeakSet();
@@ -2095,18 +2136,22 @@ handle('tab:capture', async (e, id) => {
 const imgFromData = d => { if (typeof d !== 'string' || !d.startsWith('data:image/png;base64,')) throw new Error('Not an image'); return nativeImage.createFromDataURL(d); };
 handle('image:copy', (_e, dataUrl) => { clipboard.writeImage(imgFromData(dataUrl)); return true; });
 handle('image:save', async (e, dataUrl, ask) => {
-  const img = imgFromData(dataUrl);
-  const d = new Date(), p2 = n => String(n).padStart(2, '0');
-  const name = `Screenshot ${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}.${p2(d.getMinutes())}.${p2(d.getSeconds())}.png`;
-  const dir = path.join(app.getPath('pictures'), APP_NAME);
-  let file = path.join(dir, name);
-  if (ask) {
-    const r = await dialog.showSaveDialog(BrowserWindow.fromWebContents(e.sender) || win, { defaultPath: file, filters: [{ name: 'PNG image', extensions: ['png'] }] });
-    if (r.canceled || !r.filePath) return null;
-    file = r.filePath;
-  } else fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(file, img.toPNG());
-  return { file };
+  try {
+    const img = imgFromData(dataUrl);
+    const d = new Date(), p2 = n => String(n).padStart(2, '0');
+    const name = `Screenshot ${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}.${p2(d.getMinutes())}.${p2(d.getSeconds())}.png`;
+    const dir = path.join(app.getPath('pictures'), APP_NAME);
+    let file = path.join(dir, name);
+    if (ask) {
+      const owner = dialogOwner(e);
+      if (!owner) return null;
+      const r = await dialog.showSaveDialog(owner, { defaultPath: file, filters: [{ name: 'PNG image', extensions: ['png'] }] });
+      if (r.canceled || !r.filePath) return null;
+      file = r.filePath;
+    } else fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(file, img.toPNG());
+    return { file };
+  } catch (err) { return { error: err?.message || 'Could not save image' }; }
 });
 handle('file:show', (_e, file) => { const dir = path.join(app.getPath('pictures'), APP_NAME); if (typeof file === 'string' && path.resolve(file).startsWith(dir)) shell.showItemInFolder(file); return true; });
 
@@ -2229,11 +2274,13 @@ handle('page:source', async (_e, url, incognito) => {
   } catch (e) { return { error: 'Couldn’t load the source: ' + (e.message || e) }; }
 });
 handle('file:save', async (e, name, text) => {
-  const w = BrowserWindow.fromWebContents(e.sender) || win;
+  const body = String(text || '');
+  if (body.length > 16 * 1024 * 1024) return false;
+  const w = dialogOwner(e);
+  if (!w) return false;
   const r = await dialog.showSaveDialog(w, { defaultPath: String(name || 'source.txt').replace(/[\\/:*?"<>|]/g, '_').slice(0, 120) });
   if (r.canceled || !r.filePath) return false;
-  fs.writeFileSync(r.filePath, String(text || ''));
-  return true;
+  try { fs.writeFileSync(r.filePath, body); return true; } catch { return false; }
 });
 
 // One material update per window, fed by that window's synchronized settings.
@@ -2568,11 +2615,17 @@ handle('import:run', (e, idx, what) => {
   } catch (e) { res.errors.push(e.message); }
   return res;
 });
-handle('import:html', async () => {
-  const r = await dialog.showOpenDialog(win, { title: 'Import bookmarks file', properties: ['openFile'], filters: [{ name: 'Bookmarks HTML', extensions: ['html', 'htm'] }] });
+handle('import:html', async e => {
+  const owner = dialogOwner(e);
+  if (!owner) return null;
+  const r = await dialog.showOpenDialog(owner, { title: 'Import bookmarks file', properties: ['openFile'], filters: [{ name: 'Bookmarks HTML', extensions: ['html', 'htm'] }] });
   if (r.canceled || !r.filePaths[0]) return null;
-  const html = fs.readFileSync(r.filePaths[0], 'utf8');
-  return { bookmarks: readBookmarkHtml(html), history: [], errors: [] };
+  try {
+    const html = fs.readFileSync(r.filePaths[0], 'utf8');
+    return { bookmarks: readBookmarkHtml(html), history: [], errors: [] };
+  } catch (err) {
+    return { bookmarks: [], history: [], errors: ['Bookmarks file: ' + (err?.message || 'Could not read file')] };
+  }
 });
 
 /* ------------------------------------------------------------------ */

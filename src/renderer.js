@@ -9,6 +9,13 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const clone = o => JSON.parse(JSON.stringify(o));
 
+window.addEventListener('error', e => {
+  console.error('[nexio-shell] Error:', e.message || e.error);
+});
+window.addEventListener('unhandledrejection', e => {
+  console.error('[nexio-shell] Unhandled rejection:', e.reason instanceof Error ? e.reason.message : String(e.reason));
+});
+
 /* ------------------------------------------------------------ icons */
 const I = {
   back: '<path d="M15 18l-6-6 6-6"/>',
