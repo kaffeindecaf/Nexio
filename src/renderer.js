@@ -671,10 +671,14 @@ function showActive() {
   updateNav();
   updateStatus();
   loadbar(t.loading && !t.internal);
-  document.title = 'Nexio';
+  syncWindowTitle(t);
 }
 
 const MINI_LOADER = '<svg class="mini-loader" viewBox="0 0 64 64"><circle class="ml-globe" cx="32" cy="32" r="15" fill="currentColor"/><ellipse class="ml-orbit" cx="32" cy="32" rx="28" ry="12" transform="rotate(-20 32 32)" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/></svg>';
+
+function syncWindowTitle(t) {
+  document.title = t && !t.incognito && t.internal !== 'newtab' && t.title ? `${t.title} — Nexio` : 'Nexio';
+}
 function updateTab(t) {
   const el = t.el;
   $('.tab-title', el).textContent = t.title || t.url || 'New Tab';
@@ -704,7 +708,7 @@ function updateTab(t) {
     updateOmni();
     updateNav();
     updateStatus();
-    document.title = 'Nexio';
+    syncWindowTitle(t);
   }
 }
 
@@ -1094,9 +1098,15 @@ urlInput.addEventListener('keydown', e => {
     urlInput.blur();
     if (e.altKey) createTab(v, { incognito: active?.incognito, google: active?.google || undefined }); else navigate(active, v);
   } else if (e.key === 'Escape') {
-    $('#suggest').classList.remove('show');
-    updateOmni();
-    urlInput.select();
+    if (box.classList.contains('show')) {
+      box.classList.remove('show');
+      updateOmni();
+      urlInput.select();
+    } else {
+      updateOmni();
+      urlInput.blur();
+      if (active && !active.internal && active.ready) active.view?.focus();
+    }
   }
 });
 $('#suggest').addEventListener('mousedown', e => {
@@ -1178,13 +1188,24 @@ function renderError(t) {
     return;
   }
   const crashed = e.code === 'CRASH';
-  const offline = /INTERNET_DISCONNECTED|NAME_NOT_RESOLVED|PROXY|TUNNEL|CONNECTION/i.test(e.desc || '');
+  const desc = String(e.desc || '');
+  const offline = /INTERNET_DISCONNECTED|NAME_NOT_RESOLVED|PROXY|TUNNEL|CONNECTION/i.test(desc);
+  const hint = crashed ? 'Reload the tab to try opening the page again.'
+    : /INTERNET_DISCONNECTED/i.test(desc) ? 'Check your network connection and try again.'
+    : /NAME_NOT_RESOLVED/i.test(desc) ? 'Check the address for typos, or verify your DNS connection.'
+    : /CONNECTION_REFUSED/i.test(desc) ? 'The server refused the connection.'
+    : /TIMED_OUT/i.test(desc) ? 'The server took too long to respond.'
+    : /CONNECTION_RESET|CONNECTION_CLOSED/i.test(desc) ? 'The connection was interrupted while loading the page.'
+    : /TOO_MANY_REDIRECTS/i.test(desc) ? 'This page redirected too many times. Try clearing cookies for this site.'
+    : /ADDRESS_UNREACHABLE/i.test(desc) ? 'The server address could not be reached from your network.'
+    : '';
   el.innerHTML = `<div class="err">
     <div class="big">${icon(offline ? 'wifioff' : 'alert')}</div>
     <h2>${crashed ? 'This tab stopped' : offline ? "This site can't be reached" : 'Something went wrong'}</h2>
     <p>${esc(hostOf(e.url) || e.url)}</p>
-    <code>${esc(e.desc || 'Unknown error')} (${esc(e.code)})</code>
-    ${/PROXY|TUNNEL|SOCKS/i.test(e.desc || '') && S.settings.vpn.enabled ? '<p style="margin-top:10px">Your browser proxy may be down. Try switching it off.</p>' : ''}
+    ${hint ? `<p style="margin-top:6px;opacity:.85">${esc(hint)}</p>` : ''}
+    <code>${esc(desc || 'Unknown error')} (${esc(e.code)})</code>
+    ${/PROXY|TUNNEL|SOCKS/i.test(desc) && S.settings.vpn.enabled ? '<p style="margin-top:10px">Your browser proxy may be down. Try switching it off.</p>' : ''}
     <div class="btns"><button class="btn primary" id="err-retry">${icon('reload')}${crashed ? 'Reload tab' : 'Try again'}</button><button class="btn" id="err-home">${icon('home')}Home</button></div>
   </div>`;
   el.classList.add('show');
@@ -2458,6 +2479,8 @@ const SC = {
   'ctrl+tab': () => cycleTab(1), 'ctrl+shift+tab': () => cycleTab(-1),
   'ctrl+shift+left': () => cycleTheme(-1), 'ctrl+shift+right': () => cycleTheme(1),
   'ctrl+f': openFind,
+  'f3': () => $('#findbar').classList.contains('show') ? findStep(true) : openFind(),
+  'shift+f3': () => $('#findbar').classList.contains('show') ? findStep(false) : openFind(),
   'ctrl+h': () => openPage('history'),
   'ctrl+j': () => openPage('downloads'),
   'ctrl+d': toggleBookmark,

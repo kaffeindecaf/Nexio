@@ -263,7 +263,7 @@ const SHORTCUTS = new Set([
   'ctrl+tab', 'ctrl+shift+tab', 'ctrl+f', 'ctrl+h', 'ctrl+j', 'ctrl+d', 'ctrl+shift+b', 'ctrl+=',
   'ctrl+shift+=', 'ctrl+-', 'ctrl+0', 'f11', 'f12', 'alt+left', 'alt+right', 'ctrl+p', 'ctrl+,',
   'alt+home', 'ctrl+shift+delete', 'ctrl+u', 'ctrl+shift+i', 'ctrl+shift+o', 'ctrl+shift+p', 'ctrl+shift+s', 'f9', 'ctrl+shift+x', 'ctrl+shift+e', 'f7', 'ctrl+/',
-  'shift+escape', 'ctrl+shift+a', 'alt+r', 'ctrl+shift+g', 'ctrl+n', 'ctrl+shift+f', 'ctrl+shift+l', 'ctrl+shift+m', 'ctrl+alt+g', 'ctrl+alt+a', 'alt+f', 'ctrl+shift+d', 'ctrl+shift+f5', 'ctrl+shift+left', 'ctrl+shift+right', 'ctrl+shift+y'
+  'shift+escape', 'ctrl+shift+a', 'alt+r', 'ctrl+shift+g', 'ctrl+n', 'ctrl+shift+f', 'ctrl+shift+l', 'ctrl+shift+m', 'ctrl+alt+g', 'ctrl+alt+a', 'alt+f', 'ctrl+shift+d', 'ctrl+shift+f5', 'ctrl+shift+left', 'ctrl+shift+right', 'ctrl+shift+y', 'f3', 'shift+f3'
 ]);
 function comboFromInput(i) {
   const parts = [];
@@ -1399,6 +1399,20 @@ app.on('web-contents-created', (_e, wc) => {
   });
   wc.on('destroyed', () => cancelPermissions(wc));
   wc.on('render-process-gone', () => cancelPermissions(wc));
+  wc.on('will-prevent-unload', event => {
+    const owner = guestOwner(wc);
+    if (!owner || owner.isDestroyed()) return event.preventDefault();
+    const choice = dialog.showMessageBoxSync(owner, {
+      type: 'question',
+      buttons: ['Leave', 'Stay'],
+      defaultId: 1,
+      cancelId: 1,
+      title: 'Leave site?',
+      message: 'Leave site?',
+      detail: 'Changes you made may not be saved.'
+    });
+    if (choice === 0) event.preventDefault();
+  });
   wc.on('dom-ready', () => injectIntoPage(wc));
   // Ctrl + mouse wheel zoom
   wc.on('zoom-changed', (_ev, dir) => sendTo(guestOwner(wc), 'zoom-wheel', { wcId: wc.id, dir }));
