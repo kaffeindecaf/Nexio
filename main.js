@@ -36,6 +36,7 @@ const { errorReportEndpoint, isCrashReason } = require('./lib/error-report-schem
 const { watchWindowsCrash } = require('./lib/windows-crash');
 const { createCertExceptions, canBypassCertificate } = require('./lib/cert-exceptions');
 const { isAllowedWebviewUrl, isAllowedTabUrl, isAllowedExternalUrl } = require('./lib/url-security');
+const { createEaglerLan } = require('./lib/eagler-lan');
 
 const APP_NAME = 'Nexio';
 const IS_WIN = process.platform === 'win32';
@@ -263,7 +264,7 @@ const SHORTCUTS = new Set([
   'ctrl+tab', 'ctrl+shift+tab', 'ctrl+f', 'ctrl+h', 'ctrl+j', 'ctrl+d', 'ctrl+shift+b', 'ctrl+=',
   'ctrl+shift+=', 'ctrl+-', 'ctrl+0', 'f11', 'f12', 'alt+left', 'alt+right', 'ctrl+p', 'ctrl+,',
   'alt+home', 'ctrl+shift+delete', 'ctrl+u', 'ctrl+shift+i', 'ctrl+shift+o', 'ctrl+shift+p', 'ctrl+shift+s', 'f9', 'ctrl+shift+x', 'ctrl+shift+e', 'f7', 'ctrl+/',
-  'shift+escape', 'ctrl+shift+a', 'alt+r', 'ctrl+shift+g', 'ctrl+n', 'ctrl+shift+f', 'ctrl+shift+l', 'ctrl+shift+m', 'ctrl+alt+g', 'ctrl+alt+a', 'alt+f', 'ctrl+shift+d', 'ctrl+shift+f5', 'ctrl+shift+left', 'ctrl+shift+right', 'ctrl+shift+y', 'f3', 'shift+f3'
+  'shift+escape', 'ctrl+shift+a', 'alt+r', 'ctrl+shift+g', 'ctrl+n', 'ctrl+shift+f', 'ctrl+shift+l', 'ctrl+shift+m', 'ctrl+alt+g', 'ctrl+alt+a', 'ctrl+alt+e', 'alt+f', 'ctrl+shift+d', 'ctrl+shift+f5', 'ctrl+shift+left', 'ctrl+shift+right', 'ctrl+shift+y', 'f3', 'shift+f3'
 ]);
 function comboFromInput(i) {
   const parts = [];
@@ -327,6 +328,7 @@ function shutdown() {
   if (privateLifetime.downloading) return;
   for (const w of BrowserWindow.getAllWindows()) { try { w.destroy(); } catch { } }
   torShuttingDown = true;
+  eaglerLan?.close();
   stopTor();
   saveStore(true);
   app.quit();
@@ -1152,6 +1154,7 @@ function configureProxy(cfg) {
   customProxyCredentials = null;
   customProxyCredentialRequest = null;
   errorReporting.refreshPreference();
+  eaglerLan?.refreshNetwork();
   if (torPrivacy) {
     certExceptions.clear();
     clearPasswordPrompts();
@@ -1174,6 +1177,7 @@ function configureProxy(cfg) {
     proxyBlocked = !!result.error || (!!result.torRoute && (!torProc || torProc.exitCode !== null || torProc.signalCode !== null));
     if (!proxyBlocked) initProtection();
     errorReporting.refreshPreference();
+    eaglerLan?.refreshNetwork();
   });
   return next;
 }
@@ -2359,6 +2363,28 @@ handle('plugins:set', (_e, id, value) => {
   return true;
 });
 let extensions = null;
+let eaglerLan = null;
+handle('eagler:status', e => privateShells.has(e.sender) || !eaglerLan ? null : eaglerLan.status());
+handle('eagler:install', e => privateShells.has(e.sender) || !eaglerLan || !profileWritable ? null : eaglerLan.install());
+handle('eagler:uninstall', e => privateShells.has(e.sender) || !eaglerLan || !profileWritable ? null : eaglerLan.uninstall());
+handle('eagler:configure', (e, patch) => privateShells.has(e.sender) || !eaglerLan || !profileWritable ? null : eaglerLan.configure(patch));
+handle('eagler:presence', (e, state) => privateShells.has(e.sender) || !eaglerLan ? null : eaglerLan.setPresence(state));
+handle('eagler:create-invite', (e, payload) => privateShells.has(e.sender) || !eaglerLan ? { error: 'Unavailable' } : eaglerLan.createInvite(payload));
+handle('eagler:parse-invite', (e, text) => privateShells.has(e.sender) || !eaglerLan ? { error: 'Unavailable' } : eaglerLan.parseInvite(text));
+handle('eagler:pick-file', async e => {
+  if (privateShells.has(e.sender) || !eaglerLan) return null;
+  const owner = dialogOwner(e);
+  if (!owner) return null;
+  const r = await dialog.showOpenDialog(owner, {
+    title: 'Choose Eaglercraft 1.8.8 HTML file',
+    properties: ['openFile'],
+    filters: [{ name: 'HTML files', extensions: ['html', 'htm'] }]
+  });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const ext = path.extname(r.filePaths[0]).toLowerCase();
+  if (ext !== '.html' && ext !== '.htm') return null;
+  return pathToFileURL(r.filePaths[0]).href;
+});
 handle('ext:list', () => extensions ? extensions.installed() : []);
 handle('ext:install-store', async (event, input) => {
   const owner = BrowserWindow.fromWebContents(event.sender);
@@ -2737,6 +2763,14 @@ if (!gotLock) {
       getStore: () => store, save: () => saveStore(), log
     });
     extensions.loadAll().catch(() => { });
+    eaglerLan = createEaglerLan({
+      dir: path.join(app.getPath('userData'), 'addons', 'eaglercraft-lan'),
+      canUseLan: () => !proxyEnabled && !proxyBlocked,
+      onChange: state => {
+        for (const w of shellWins()) if (!privateShells.has(w.webContents)) sendTo(w, 'eagler:state', state);
+      },
+      log
+    });
   }).catch(error => {
     errorReporting.record('startup-failure', 'initialization-failed', { scheduleUpload: false });
     stopWindowsCrashWatch();
@@ -2745,6 +2779,6 @@ if (!gotLock) {
   });
 
   app.on('window-all-closed', () => shutdown());
-  app.on('before-quit', () => { torShuttingDown = true; stopTor(); extensions?.close(); saveStore(true); });
+  app.on('before-quit', () => { torShuttingDown = true; eaglerLan?.close(); stopTor(); extensions?.close(); saveStore(true); });
   app.on('will-quit', stopWindowsCrashWatch);
 }

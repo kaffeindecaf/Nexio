@@ -2,7 +2,7 @@
 // made by ur local weird furry tech dude — coded by kaffein (fork changes)
 const { contextBridge, ipcRenderer } = require('electron');
 
-const CHANNELS = ['open-tab', 'shortcut', 'download', 'download:clear', 'adblock', 'win-state', 'tor', 'app-closing', 'app:update-available', 'ctx', 'perm-request', 'perm-cancel', 'zoom-wheel', 'pw-save', 'pw-fill', 'pw-cancel', 'toast', 'store-sync', 'slop:reaction', 'google:cleared', 'site-graph:changed', 'guest-gesture', 'threat', 'cert-error', 'os-theme', 'error-reporting:changed'];
+const CHANNELS = ['open-tab', 'shortcut', 'download', 'download:clear', 'adblock', 'win-state', 'tor', 'app-closing', 'app:update-available', 'ctx', 'perm-request', 'perm-cancel', 'zoom-wheel', 'pw-save', 'pw-fill', 'pw-cancel', 'toast', 'store-sync', 'slop:reaction', 'google:cleared', 'site-graph:changed', 'guest-gesture', 'threat', 'cert-error', 'eagler:state', 'os-theme', 'error-reporting:changed'];
 const inv = (ch, ...a) => ipcRenderer.invoke(ch, ...a);
 
 contextBridge.exposeInMainWorld('emi', {
@@ -17,6 +17,16 @@ contextBridge.exposeInMainWorld('emi', {
     list: () => inv('notebook:list'),
     highlight: (language, text) => inv('notebook:highlight', language, text),
     edit: (action, change) => inv('notebook:edit', action, change)
+  },
+  eagler: {
+    status: () => inv('eagler:status'),
+    install: () => inv('eagler:install'),
+    uninstall: () => inv('eagler:uninstall'),
+    configure: patch => inv('eagler:configure', patch),
+    pickClientFile: () => inv('eagler:pick-file'),
+    setPresence: state => inv('eagler:presence', state),
+    createInvite: payload => inv('eagler:create-invite', payload),
+    parseInvite: text => inv('eagler:parse-invite', text)
   },
   openInDefaultBrowser: (id, url) => inv('page:open-in-default-browser', id, url),
   storeSet: (k, v) => ipcRenderer.send('store:set', k, v),

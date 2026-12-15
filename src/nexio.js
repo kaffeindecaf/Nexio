@@ -456,6 +456,7 @@ function nxRenderSidebar() {
     <button class="sbr-btn" data-act="bookmarks" title="Bookmarks">${icon('bookmark')}</button>
     <button class="sbr-btn ${nxPanel === SITE_GRAPH_PANEL ? 'on' : ''}" data-act="site-graph" aria-label="Site graph" title="Site graph (Ctrl+Alt+G)">${icon('network')}</button>
     <button class="sbr-btn ${nxPanel === AI_SIDEBAR_PANEL ? 'on' : ''}" data-act="ai-chat" aria-label="AI chat" aria-controls="sb-panel" aria-expanded="${nxPanel === AI_SIDEBAR_PANEL}" title="AI chat (Ctrl+Alt+A)">${icon('sparkle')}</button>
+    ${typeof nxEaglerState !== 'undefined' && nxEaglerState?.installed && nxEaglerState?.enabled ? `<button class="sbr-btn ${nxPanel === GAMING_SIDEBAR_PANEL ? 'on' : ''}" data-act="gaming" aria-label="Gaming" aria-controls="sb-panel" aria-expanded="${nxPanel === GAMING_SIDEBAR_PANEL}" title="Gaming &amp; Eaglercraft LAN (Ctrl+Alt+E)">${icon('gamepad')}</button>` : ''}
     <button class="sbr-btn" data-act="history" title="History">${icon('history')}</button>
     <button class="sbr-btn" data-act="downloads" title="Downloads">${icon('download')}</button>
     <button class="sbr-btn" data-act="add" title="Add a panel">${icon('plus')}</button>
@@ -474,6 +475,7 @@ function nxRenderSidebar() {
     } else if (a === 'settings') openPage('settings', 'sidebar');
     else if (a === 'site-graph') nxToggleSiteGraph();
     else if (a === 'ai-chat') nxToggleAiSidebar();
+    else if (a === 'gaming') nxToggleGamingSidebar();
     else openPage(a);
   });
 }
@@ -500,15 +502,17 @@ function nxOpenPanel(i) {
 }
 function nxClosePanel() {
   nxCloseAiSidebar();
+  if (typeof nxCloseGamingSidebar === 'function') nxCloseGamingSidebar();
   siteGraphPanel.close();
   nxPanel = -1;
   document.body.classList.remove('sb-open', 'site-graph-open');
   $('#sb-panel-pop').hidden = false;
   $$('#sb-rail .sbr-btn.on, #sb-views .sb-view.on, #sb-notes.on').forEach(item => item.classList.remove('on'));
 }
-$('#sb-panel-close').onclick = () => nxPanel === AI_SIDEBAR_PANEL ? nxToggleAiSidebar() : nxClosePanel();
+$('#sb-panel-close').onclick = () => nxPanel === AI_SIDEBAR_PANEL ? nxToggleAiSidebar() : nxPanel === GAMING_SIDEBAR_PANEL ? nxToggleGamingSidebar() : nxClosePanel();
 $('#sb-panel-pop').onclick = () => {
   if (nxPanel === AI_SIDEBAR_PANEL) return nxOpenAiProviderTab();
+  if (nxPanel === GAMING_SIDEBAR_PANEL) return nxOpenGamingTab();
   const p = S.settings.sidebarPanels[nxPanel];
   if (p) { createTab(p.url, { afterActive: true }); nxClosePanel(); }
 };

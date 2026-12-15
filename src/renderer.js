@@ -657,7 +657,7 @@ function showActive() {
   if (!t) return;
   if (t.incognito || t.google) {
     stickyNotes?.hide(false);
-    if (nxPanel === AI_SIDEBAR_PANEL) nxClosePanel();
+    if (nxPanel === AI_SIDEBAR_PANEL || (typeof GAMING_SIDEBAR_PANEL !== 'undefined' && nxPanel === GAMING_SIDEBAR_PANEL)) nxClosePanel();
   }
   if (typeof nxRefreshPasswordPrompt === 'function') nxRefreshPasswordPrompt();
   $$('#views webview').forEach(v => v.classList.toggle('active', v === t.view && !t.internal));

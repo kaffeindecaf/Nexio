@@ -16,6 +16,7 @@ const NX_SET_GROUPS = [
   ['browsing', 'compass', 'Browsing', ['browsing', 'performance', 'developer']],
   ['privacy', 'shield', 'Privacy & security', ['security', 'passwords', 'vpn', 'data']],
   ['account', 'user', 'Account & data', ['account', 'import', 'plugins']],
+  ['beta', 'sparkle', 'Beta & Experimental', ['beta']],
   ['advanced', 'code', 'Advanced', ['css', 'shortcuts', 'about']]
 ];
 // every section that doesn't claim a group falls here, so a new section
