@@ -179,7 +179,7 @@ async function nxShare() {
   $$('[data-s]', el).forEach(b => b.onclick = () => {
     closePop();
     if (b.dataset.s === 'copy') { navigator.clipboard.writeText(t.url); toast('Link copied', 'ok'); }
-    if (b.dataset.s === 'mail') location.href = 'mailto:?subject=' + encodeURIComponent(t.title || '') + '&body=' + encodeURIComponent(t.url);
+    if (b.dataset.s === 'mail') api.openExternal('mailto:?subject=' + encodeURIComponent(t.title || '') + '&body=' + encodeURIComponent(t.url)).then(ok => { if (!ok) toast('Could not open your email app', 'err'); }).catch(() => {});
     if (b.dataset.s === 'tr') nxTranslate();
   });
 }
@@ -204,7 +204,7 @@ function nxShortcutSheet() {
   const groups = [
     ['Tabs', [['Ctrl+T', 'New tab'], ['Ctrl+Shift+N', 'Incognito tab'], ['Ctrl+W', 'Close tab'], ['Ctrl+Shift+T', 'Reopen closed tab'], ['Ctrl+Tab', 'Next tab'], ['Ctrl+1…9', 'Jump to tab']]],
     ['Navigation', [['Ctrl+L', 'Address bar'], ['Alt+←/→', 'Back / forward'], ['Ctrl+R', 'Reload'], ['Alt+Home', 'Home'], ['Ctrl+F', 'Find in page'], ['F7', 'Reader mode']]],
-    ['Power', [['Ctrl+Shift+P', 'Command palette'], ['Ctrl+Shift+S', 'Screenshot'], ['Ctrl+Shift+X', 'Picture-in-picture'], ['Ctrl+Shift+E', 'Sidebar'], ['F9', 'Zen mode'], ['F11', 'Full screen']]],
+    ['Power', [['Ctrl+Shift+P', 'Command palette'], ['Ctrl+Shift+S', 'Screenshot'], ['Ctrl+Shift+X', 'Picture-in-picture'], ['Ctrl+Shift+E', 'Sidebar'], ['Ctrl+Alt+A', 'AI chat'], ['F9', 'Zen mode'], ['F11', 'Full screen']]],
     ['Pages', [['Ctrl+D', 'Bookmark'], ['Ctrl+Shift+O', 'Bookmark library'], ['Ctrl+H', 'History'], ['Ctrl+J', 'Downloads'], ['Ctrl+,', 'Settings'], ['Ctrl + wheel', 'Zoom'], ['F12', 'DevTools'], ['Ctrl+Shift+M', 'Responsive viewport']]]
   ];
   const w = document.createElement('div');
@@ -237,11 +237,22 @@ function nxNotes() {
   if (!n) {
     n = document.createElement('div');
     n.id = 'sb-notes';
-    n.innerHTML = `<textarea placeholder="Jot anything down — it saves as you type." spellcheck="true"></textarea><div class="notes-foot"><span id="notes-count"></span><button class="btn sm" id="notes-copy">${icon('copy')}Copy</button></div>`;
+    n.innerHTML = `<textarea aria-label="Quick notes" placeholder="Jot anything down — it saves as you type." spellcheck="true"></textarea>
+      <div class="notes-foot"><label>Language <select class="note-language">${noteLanguageOptions()}</select></label>
+      <span id="notes-count"></span><button class="btn sm" id="notes-copy">${icon('copy')}Copy</button></div>`;
     $('#sb-views').appendChild(n);
     hydrateIcons(n);
     const ta = $('textarea', n);
+    const language = $('.note-language', n);
+    language.value = Object.hasOwn(NOTE_LANGUAGES, S.settings.notesLanguage) ? S.settings.notesLanguage : 'plain';
     ta.value = S.settings.notes || '';
+    const editor = bindNoteTextarea(ta, () => language.value);
+    editor.refresh();
+    language.onchange = () => {
+      S.settings.notesLanguage = language.value;
+      editor.refresh();
+      saveSettings();
+    };
     const count = () => { $('#notes-count', n).textContent = ta.value.trim() ? ta.value.trim().split(/\s+/).length + ' words' : 'Empty'; };
     count();
     ta.addEventListener('input', () => { S.settings.notes = ta.value; count(); debounce('notes', () => saveSettings(), 400); });

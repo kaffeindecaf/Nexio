@@ -192,7 +192,11 @@ api.on('zoom-wheel', ({ wcId, dir }) => {
 });
 
 /* ------------------------------------------------------------ faster loading: warm up connections */
-function nxPreconnect(url) { if (!active?.google && /^https?:\/\//.test(url || '')) api.preconnect(url, active && active.incognito); }
+function nxPreconnect(url) {
+  if (active?.google || !/^https?:\/\//.test(url || '')) return;
+  if (!active?.incognito && usesGoogleSession(url)) return;
+  api.preconnect(url, active && active.incognito);
+}
 $('#url').addEventListener('input', () => debounce('pc', () => {
   const v = $('#url').value.trim();
   if (tabSearchQuery(v) !== null) return;
@@ -223,7 +227,10 @@ document.addEventListener('mouseout', e => {
 api.on('ctx', p => {
   hidePreview();
   const t = tabs.find(x => x.ready && x.view && x.view.getWebContentsId() === p.wcId);
-  const pv = Object.values(nxPanelViews).find(v => { try { return v.getWebContentsId() === p.wcId; } catch { return false; } });
+  const sidebarViews = Object.values(nxPanelViews);
+  const aiView = $('.ai-sidebar-guest');
+  if (aiView) sidebarViews.push(aiView);
+  const pv = sidebarViews.find(v => { try { return v.getWebContentsId() === p.wcId; } catch { return false; } });
   const view = t ? t.view : pv;
   const r = view ? view.getBoundingClientRect() : { left: 0, top: 0 };
   const z = t ? t.zoom : 1;
@@ -308,7 +315,8 @@ renderError = function (t) {
   nxRenderErrorBase(t);
   if (!t || !t.error || t.internal || t.google || S.settings.httpsOnly === false) return;
   const e = t.error;
-  if (!/^https:/i.test(e.url || '') || !/SSL|CERT|CONNECTION|TIMED_OUT|REFUSED|PROTOCOL|EMPTY_RESPONSE/i.test(e.desc || '')) return;
+  if (t.certError || /CERT/i.test(e.desc || '')) return;
+  if (!/^https:/i.test(e.url || '') || !/SSL|CONNECTION|TIMED_OUT|REFUSED|PROTOCOL|EMPTY_RESPONSE/i.test(e.desc || '')) return;
   const btns = $('#errpage .btns');
   if (!btns) return;
   const p = document.createElement('p');
@@ -439,11 +447,15 @@ function nxRenderSidebar() {
   const rail = $('#sb-rail');
   if (!s.sidebar) { rail.innerHTML = ''; nxClosePanel(); return; }
   rail.innerHTML = (s.sidebarPanels || []).map((p, i) => {
+    if (AI_SIDEBAR_ORIGINS.has(URL.parse(p.url)?.origin)) {
+      return `<button class="sbr-btn ${nxPanel === i ? 'on' : ''}" data-p="${i}" title="${esc(p.name)}">${icon('sparkle')}</button>`;
+    }
     const c = iconChain(p.url);
     return `<button class="sbr-btn ${nxPanel === i ? 'on' : ''}" data-p="${i}" title="${esc(p.name)}"><img src="${esc(c[0] || '')}" data-chain="${esc(c.slice(1).join(' '))}" data-letter="${esc((p.name || '?')[0])}" alt=""></button>`;
   }).join('') + `<div class="sbr-sep"></div>
     <button class="sbr-btn" data-act="bookmarks" title="Bookmarks">${icon('bookmark')}</button>
     <button class="sbr-btn ${nxPanel === SITE_GRAPH_PANEL ? 'on' : ''}" data-act="site-graph" aria-label="Site graph" title="Site graph (Ctrl+Alt+G)">${icon('network')}</button>
+    <button class="sbr-btn ${nxPanel === AI_SIDEBAR_PANEL ? 'on' : ''}" data-act="ai-chat" aria-label="AI chat" aria-controls="sb-panel" aria-expanded="${nxPanel === AI_SIDEBAR_PANEL}" title="AI chat (Ctrl+Alt+A)">${icon('sparkle')}</button>
     <button class="sbr-btn" data-act="history" title="History">${icon('history')}</button>
     <button class="sbr-btn" data-act="downloads" title="Downloads">${icon('download')}</button>
     <button class="sbr-btn" data-act="add" title="Add a panel">${icon('plus')}</button>
@@ -461,6 +473,7 @@ function nxRenderSidebar() {
       if (r && r[1]) { s.sidebarPanels.push({ name: r[0] || hostOf(resolveInput(r[1])), url: resolveInput(r[1]) }); saveSettings(); nxRenderSidebar(); }
     } else if (a === 'settings') openPage('settings', 'sidebar');
     else if (a === 'site-graph') nxToggleSiteGraph();
+    else if (a === 'ai-chat') nxToggleAiSidebar();
     else openPage(a);
   });
 }
@@ -486,14 +499,19 @@ function nxOpenPanel(i) {
   $$('#sb-rail .sbr-btn[data-p]').forEach(b => b.classList.toggle('on', +b.dataset.p === i));
 }
 function nxClosePanel() {
+  nxCloseAiSidebar();
   siteGraphPanel.close();
   nxPanel = -1;
   document.body.classList.remove('sb-open', 'site-graph-open');
   $('#sb-panel-pop').hidden = false;
   $$('#sb-rail .sbr-btn.on, #sb-views .sb-view.on, #sb-notes.on').forEach(item => item.classList.remove('on'));
 }
-$('#sb-panel-close').onclick = nxClosePanel;
-$('#sb-panel-pop').onclick = () => { const p = S.settings.sidebarPanels[nxPanel]; if (p) { createTab(p.url, { afterActive: true }); nxClosePanel(); } };
+$('#sb-panel-close').onclick = () => nxPanel === AI_SIDEBAR_PANEL ? nxToggleAiSidebar() : nxClosePanel();
+$('#sb-panel-pop').onclick = () => {
+  if (nxPanel === AI_SIDEBAR_PANEL) return nxOpenAiProviderTab();
+  const p = S.settings.sidebarPanels[nxPanel];
+  if (p) { createTab(p.url, { afterActive: true }); nxClosePanel(); }
+};
 (() => {
   const h = $('#sb-resize');
   h.addEventListener('pointerdown', e => {
@@ -753,6 +771,7 @@ paletteCommands = function () {
   return [...nxPaletteBase(),
     c('Plugins & extensions', 'puzzle', '', () => openPage('plugins')),
     c('Toggle sidebar', 'sidebar', 'Ctrl+Shift+E', SC['ctrl+shift+e']),
+    c('AI chat', 'sparkle', 'Ctrl+Alt+A', nxToggleAiSidebar),
     c('Theme Studio', 'code', '', () => openPage('settings', 'studio')),
     c('Change background', 'image', '', () => openPage('settings', 'background')),
     c('Silky smooth mode', 'feather', '', () => nxSetPerf('silky')),

@@ -188,7 +188,8 @@ function flushSaves() {
 }
 const saveSettings = () => debounce('settings', () => api.storeSet('settings', S.settings));
 const saveBookmarks = () => api.storeSet('bookmarks', { entries: S.bookmarks, folders: S.bookmarkFolders });
-const saveHistory = () => debounce('history', () => api.storeSet('history', S.history.slice(0, 5000)), 800);
+const HISTORY_LIMIT = 5000;
+const saveHistory = () => debounce('history', () => api.storeSet('history', S.history.slice(0, HISTORY_LIMIT)), 800);
 function clearBrowsingHistory() {
   S.history = [];
   clearTabTimeline();
@@ -432,6 +433,14 @@ document.addEventListener('pointerdown', e => {
 
 /* ------------------------------------------------------------ url handling */
 const KNOWN_SCHEMES = /^(https?|file|view-source|about|data|blob|chrome|ftp|mailto):/i;
+const GOOGLE_SESSION_HOSTS = new Set([
+  'youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtu.be',
+  'mail.google.com', 'drive.google.com', 'myaccount.google.com'
+]);
+function usesGoogleSession(url) {
+  const target = URL.parse(url);
+  return target?.protocol === 'https:' && !target.port && GOOGLE_SESSION_HOSTS.has(target.hostname);
+}
 function resolveInput(input) {
   let s = String(input || '').trim();
   if (!s) return 'emi://newtab';
@@ -456,7 +465,9 @@ let tabSeq = 0;
 let dragTab = null;
 
 function createTab(url = 'emi://newtab', o = {}) {
-  const t = { id: ++tabSeq, url: '', title: 'New Tab', favicon: null, loading: false, internal: null, view: null, ready: false, incognito: !!o.incognito, google: !!o.google && !o.incognito, zoom: 1, internalOrigin: null, audible: false, muted: false, error: null, lastActive: Date.now(), sleeping: false };
+  const resolvedUrl = resolveInput(url);
+  const google = !o.incognito && (o.google ?? usesGoogleSession(resolvedUrl));
+  const t = { id: ++tabSeq, url: '', title: 'New Tab', favicon: null, loading: false, internal: null, view: null, ready: false, incognito: !!o.incognito, google, zoom: 1, internalOrigin: null, audible: false, muted: false, error: null, lastActive: Date.now(), sleeping: false };
   const el = document.createElement('div');
   el.className = 'tab enter' + (t.incognito ? ' incognito' : '');
   el.draggable = !t.google;
@@ -503,7 +514,7 @@ function createTab(url = 'emi://newtab', o = {}) {
   $('#tabs').insertBefore(el, ref ? ref.el : null);
   requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove('enter')));
 
-  navigate(t, url, o.background && o.lazy);
+  loadTabUrl(t, resolvedUrl, o.background && o.lazy);
   if (o.background) updateTab(t); else activate(t);
   updateStatus();
   saveSession();
@@ -637,7 +648,10 @@ function activate(t) {
 function showActive() {
   const t = active;
   if (!t) return;
-  if (t.incognito || t.google) stickyNotes?.hide(false);
+  if (t.incognito || t.google) {
+    stickyNotes?.hide(false);
+    if (nxPanel === AI_SIDEBAR_PANEL) nxClosePanel();
+  }
   if (typeof nxRefreshPasswordPrompt === 'function') nxRefreshPasswordPrompt();
   $$('#views webview').forEach(v => v.classList.toggle('active', v === t.view && !t.internal));
   const internal = $('#internal');
@@ -687,8 +701,20 @@ function updateTab(t) {
   }
 }
 
-function navigate(t, input, deferLoad = false) {
+function navigate(t, input) {
   const url = resolveInput(input);
+  if (!t.google && !t.incognito && usesGoogleSession(url)) {
+    if (t.internal !== 'newtab' || t.view) {
+      createTab(url, { afterActive: true });
+      return;
+    }
+    t.google = true;
+    t.el.draggable = false;
+  }
+  loadTabUrl(t, url);
+}
+
+function loadTabUrl(t, url, deferLoad = false) {
   if (t.google && /^file:/i.test(url)) return toast('Open local files in a regular tab');
   if (t.sleeping) setTabSleeping(t, false);
   if (t.error?.code === 'CRASH') {
@@ -748,7 +774,7 @@ function createView(t, url) {
   });
   v.addEventListener('did-start-loading', () => {
     if (!isLiveView()) return;
-    t.loading = true; t.error = null; updateTab(t);
+    t.loading = true; t.error = null; t.certError = null; updateTab(t);
     if (t === active) { loadbar(true); renderError(t); }
   });
   v.addEventListener('did-stop-loading', () => {
@@ -831,12 +857,28 @@ function cycleTab(d) {
   activate(tabs[(tabs.indexOf(active) + d + tabs.length) % tabs.length]);
 }
 
+async function openTabInDefaultBrowser(t) {
+  if (!t.ready || !t.view?.isConnected) return;
+  const result = await api.openInDefaultBrowser(t.view.getWebContentsId(), t.url).catch(() => 'unavailable');
+  if (result === 'opened') return;
+  if (result === 'default') return toast('Nexio is your default browser. Copy the address and open it in another browser.');
+  if (result === 'proxy') return toast('Opening in another browser is unavailable while Nexio’s proxy is active.');
+  toast('Could not open this page in your default browser.', 'err');
+}
+
 function tabMenu(t, e) {
   const i = tabs.indexOf(t);
+  const canOpenHttps = !t.incognito && URL.parse(t.url)?.protocol === 'https:';
+  const openInGoogle = !t.google && canOpenHttps;
   showMenu(null, [
     { icon: 'newtab', label: 'New tab to the right', run: () => { activate(t); createTab('emi://newtab', { afterActive: true }); } },
     { icon: 'reload', label: 'Reload', run: () => { activate(t); reload(); } },
     { icon: 'duplicate', label: 'Duplicate', run: () => duplicateTab(t) },
+    ...(openInGoogle ? [{ icon: 'google', label: 'Open in Google session', run: () => {
+      activate(t);
+      createTab(t.url, { google: true, afterActive: true });
+    } }] : []),
+    ...(canOpenHttps && t.ready ? [{ icon: 'globe', label: 'Open in default browser', run: () => openTabInDefaultBrowser(t) }] : []),
     { icon: t.muted ? 'volume' : 'mute', label: t.muted ? 'Unmute site' : 'Mute site', run: () => toggleMute(t) },
     { icon: 'copy', label: 'Copy address', run: () => { navigator.clipboard.writeText(t.url || ''); toast('Address copied'); } },
     { icon: 'bookmark', label: 'Bookmark tab to folder…', run: () => bookmarkTabToFolder(t) },
@@ -889,7 +931,7 @@ function reload(hard) {
   const t = active;
   if (!t) return;
   if (t.internal) { renderInternal(t.internal); return; }
-  if (t.error?.code === 'CRASH') { navigate(t, t.error.url); return; }
+  if (t.error?.code === 'CRASH') { loadTabUrl(t, t.error.url); return; }
   if (!t.ready) return;
   if (t.loading) { t.view.stop(); return; }
   hard ? t.view.reloadIgnoringCache() : t.view.reload();
@@ -935,30 +977,75 @@ function tabSearchQuery(input) {
   return match ? (match[1] || '') : null;
 }
 
+function tabSuggestions(query, onlyTabs) {
+  if (!onlyTabs && query.length < 2) return [];
+  const terms = onlyTabs ? query.split(/\s+/).filter(Boolean) : [query];
+  const matches = [];
+  for (const tab of tabs) {
+    if ((!onlyTabs && tab === active) || tab.closing ||
+        !!tab.incognito !== !!active?.incognito || !!tab.google !== !!active?.google) continue;
+    const text = `${tab.title || ''} ${tab.internal ? 'emi://' + tab.internal : tab.url || ''}`.toLowerCase();
+    if (!terms.every(term => text.includes(term))) continue;
+    matches.push({ kind: 'tab', tab, url: tab.url, title: tab.title, fav: tab.favicon });
+    if (matches.length === (onlyTabs ? 8 : 3)) break;
+  }
+  return matches;
+}
+
 function buildSuggestions(q) {
   q = q.trim();
-  const box = $('#suggest');
-  if (!q) { box.classList.remove('show'); sugg = []; return; }
+  if (!q) {
+    $('#suggest').classList.remove('show');
+    sugg = [];
+    suggSel = -1;
+    return;
+  }
+  const tabQuery = tabSearchQuery(q);
+  suggSel = 0;
+  if (tabQuery !== null) {
+    sugg = tabSuggestions(tabQuery.toLowerCase(), true);
+    if (!sugg.length) suggSel = -1;
+    renderSuggestions();
+    return;
+  }
   const ql = q.toLowerCase();
   const seen = new Set();
-  const list = [];
   const resolved = resolveInput(q);
   const isUrl = !resolved.startsWith((ENGINES[S.settings.searchEngine] || ENGINES.google).url.split('%s')[0]);
-  list.push(isUrl ? { kind: 'go', url: resolved, title: resolved } : { kind: 'search', url: resolved, title: q });
-  const pool = [...S.bookmarks.map(b => ({ ...b, kind: 'bookmark' })), ...S.history.map(h => ({ ...h, kind: 'history' }))];
-  for (const p of pool) {
-    if (list.length >= 8) break;
-    if (seen.has(p.url) || p.url === resolved) continue;
-    if ((p.title || '').toLowerCase().includes(ql) || p.url.toLowerCase().includes(ql)) { seen.add(p.url); list.push(p); }
+  const first = isUrl ? { kind: 'go', url: resolved, title: resolved } : { kind: 'search', url: resolved, title: q };
+  const list = [first, ...tabSuggestions(ql, false)];
+  const limit = list.length + 7;
+  for (const [kind, entries] of [['bookmark', S.bookmarks], ['history', S.history]]) {
+    if (list.length >= limit) break;
+    for (const entry of entries) {
+      if (!entry?.url || typeof entry.url !== 'string' || seen.has(entry.url) || entry.url === resolved) continue;
+      const titleMatches = typeof entry.title === 'string' && entry.title.toLowerCase().includes(ql);
+      if (!titleMatches && !entry.url.toLowerCase().includes(ql)) continue;
+      seen.add(entry.url);
+      list.push({ kind, url: entry.url, title: entry.title, fav: entry.fav });
+      if (list.length >= limit) break;
+    }
   }
   for (const k of Object.keys(PAGES)) if (('emi://' + k).startsWith(ql) || (ql.length > 2 && k.startsWith(ql))) list.push({ kind: 'internal', url: 'emi://' + k, title: PAGES[k].title });
   sugg = list;
-  suggSel = 0;
-  box.innerHTML = list.map((s, i) => {
-    const ic = s.kind === 'search' ? icon('search') : s.kind === 'go' ? icon('fwd') : s.kind === 'bookmark' ? icon('star') : s.kind === 'internal' ? icon('sparkle') : (s.fav ? `<img src="${esc(s.fav)}" alt="">` : icon('history'));
-    const title = s.kind === 'search' ? `${esc(s.title)} <span style="color:var(--muted)">— ${esc((ENGINES[S.settings.searchEngine] || ENGINES.google).name)} search</span>` : esc(s.title || s.url);
-    return `<div class="sg ${i === 0 ? 'sel' : ''}" data-i="${i}">${ic}<span class="t">${title}</span>${s.kind !== 'search' && s.kind !== 'go' ? `<span class="u">${esc(s.url)}</span>` : ''}</div>`;
-  }).join('');
+  renderSuggestions();
+}
+
+function renderSuggestions() {
+  const box = $('#suggest');
+  const engine = ENGINES[S.settings.searchEngine] || ENGINES.google;
+  box.innerHTML = sugg.map((s, i) => {
+    const selected = i === suggSel ? ' sel' : '';
+    const image = s.fav ? `<img src="${esc(s.fav)}" alt="">` : '';
+    if (s.kind === 'tab') {
+      return `<div class="sg tabsw${selected}" data-i="${i}">${image || icon(s.tab.internal ? 'sparkle' : 'tabs')}<span class="t">${esc(s.title || s.url)}</span><span class="u sw">${s.tab === active ? 'Current tab' : 'Switch to tab'}</span></div>`;
+    }
+    const ic = s.kind === 'search' ? icon('search') : s.kind === 'go' ? icon('fwd') : s.kind === 'bookmark' ? icon('star') : s.kind === 'internal' ? icon('sparkle') : image || icon('history');
+    const title = s.kind === 'search' && !s.sug ? `${esc(s.title)} <span style="color:var(--muted)">— ${esc(engine.name)} search</span>` : esc(s.title || s.url);
+    const address = s.kind !== 'search' && s.kind !== 'go' ? `<span class="u">${esc(s.url)}</span>` : '';
+    const animation = s.sug ? ` style="animation-delay:${dur(i * 20)}ms"` : '';
+    return `<div class="sg${selected}${s.sug ? ' sug' : ''}" data-i="${i}"${animation}>${ic}<span class="t">${title}</span>${address}</div>`;
+  }).join('') || '<div class="ts-none" role="status">No matching open tabs</div>';
   $$('img', box).forEach(img => img.onerror = () => img.replaceWith(document.createRange().createContextualFragment(icon('history'))));
   box.classList.add('show');
 }
@@ -966,9 +1053,14 @@ function pickSuggestion(i, newTab) {
   const s = sugg[i];
   $('#suggest').classList.remove('show');
   if (!s) return;
+  if (s.kind === 'tab') {
+    urlInput.blur();
+    if (tabs.includes(s.tab) && !s.tab.closing) activate(s.tab);
+    return;
+  }
   if (s.kind === 'search') nxSlopSearch(s.title);
   urlInput.blur();
-  if (newTab) createTab(s.url); else navigate(active, s.url);
+  if (newTab) createTab(s.url, { incognito: active?.incognito, google: active?.google || undefined }); else navigate(active, s.url);
 }
 urlInput.addEventListener('input', () => buildSuggestions(urlInput.value));
 urlInput.addEventListener('focus', () => { $('#omnibox').classList.add('focus'); setTimeout(() => urlInput.select(), 0); });
@@ -993,7 +1085,7 @@ urlInput.addEventListener('keydown', e => {
     nxSlopSearch(v, resolveInput(v));
     $('#suggest').classList.remove('show');
     urlInput.blur();
-    if (e.altKey) createTab(v); else navigate(active, v);
+    if (e.altKey) createTab(v, { incognito: active?.incognito, google: active?.google || undefined }); else navigate(active, v);
   } else if (e.key === 'Escape') {
     $('#suggest').classList.remove('show');
     updateOmni();
@@ -1050,6 +1142,34 @@ function renderError(t) {
   const el = $('#errpage');
   if (!t || !t.error || t.internal) { el.classList.remove('show'); el.innerHTML = ''; return; }
   const e = t.error;
+  if (t.certError && hostOf(e.url) === hostOf(t.certError.url)) {
+    const c = t.certError;
+    const issuerLine = c.issuer ? `<p>Issued by: <b>${esc(c.issuer)}</b></p>` : '';
+    const bypassHtml = c.canBypass
+      ? `<p>If you trust this network or server, you can proceed for this session only. This exception is never saved to disk.</p><button class="btn danger" id="err-cert-proceed">Proceed anyway (this session)</button>`
+      : `<p>Certificate bypass is disabled in private, Tor, and Google sessions for your protection.</p>`;
+    el.innerHTML = `<div class="err threat">
+      <div class="big">${icon('shield')}</div>
+      <h2>Your connection is not private</h2>
+      <p><b>${esc(c.host || hostOf(c.url))}</b> presented an invalid security certificate.</p>
+      <code>${esc(c.error)}</code>
+      <div class="btns"><button class="btn primary" id="err-back">${icon('back')}Go back</button><button class="btn" id="err-retry">${icon('reload')}Try again</button></div>
+      <details class="threat-more"><summary>Advanced</summary>${issuerLine}${bypassHtml}</details>
+    </div>`;
+    el.classList.add('show');
+    $('#err-back').onclick = () => { t.error = null; t.certError = null; renderError(t); try { if (t.view?.canGoBack()) return t.view.goBack(); } catch { } navigate(t, 'emi://newtab'); };
+    $('#err-retry').onclick = () => loadTabUrl(t, c.url);
+    const proceed = $('#err-cert-proceed');
+    if (proceed) proceed.onclick = async () => {
+      const view = t.view;
+      if (!view || !t.ready) return;
+      const ok = await api.allowCert(view.getWebContentsId(), c.url, c.fingerprint, c.error).catch(() => false);
+      if (!ok || t.view !== view) return toast('Could not allow this certificate', 'err');
+      t.error = null; t.certError = null; renderError(t);
+      try { await view.loadURL(c.url); } catch { view.src = c.url; }
+    };
+    return;
+  }
   const crashed = e.code === 'CRASH';
   const offline = /INTERNET_DISCONNECTED|NAME_NOT_RESOLVED|PROXY|TUNNEL|CONNECTION/i.test(e.desc || '');
   el.innerHTML = `<div class="err">
@@ -1061,7 +1181,7 @@ function renderError(t) {
     <div class="btns"><button class="btn primary" id="err-retry">${icon('reload')}${crashed ? 'Reload tab' : 'Try again'}</button><button class="btn" id="err-home">${icon('home')}Home</button></div>
   </div>`;
   el.classList.add('show');
-  $('#err-retry').onclick = () => navigate(t, e.url);
+  $('#err-retry').onclick = () => loadTabUrl(t, e.url);
   $('#err-home').onclick = () => navigate(t, 'emi://newtab');
 }
 
@@ -1120,10 +1240,15 @@ function addHistory(t, faviconOnly) {
   if (t.incognito || t.google || t.internal || !t.url || !/^https?:/i.test(t.url)) return;
   const h = S.history[0];
   if (h && h.url === t.url) {
-    h.title = t.title || h.title;
-    if (t.favicon) h.fav = t.favicon;
-  } else if (!faviconOnly) {
+    const title = t.title || h.title;
+    const fav = t.favicon || h.fav;
+    if (h.title === title && h.fav === fav) return;
+    h.title = title;
+    h.fav = fav;
+  } else {
+    if (faviconOnly) return;
     S.history.unshift({ url: t.url, title: t.title || t.url, time: Date.now(), fav: t.favicon || null });
+    if (S.history.length > HISTORY_LIMIT) S.history.length = HISTORY_LIMIT;
   }
   saveHistory();
 }
@@ -1273,7 +1398,7 @@ function vpnStatusText(v) {
   if (S.vpnBusy) return S.torProgress ? torProgressText(S.torProgress) : 'Applying browser proxy settings…';
   if (S.vpnError) return S.vpnError;
   if (!v.enabled) return 'Your traffic goes direct';
-  if (v.mode !== 'tor') return `Via ${v.type}://${v.host}:${v.port}`;
+  if (v.mode !== 'tor') return `Configured for ${v.type}://${v.host}:${v.port}`;
   const route = S.torRoute || 'Tor';
   return `Connected via ${route}.` + (S.torFallbackReason ? ' ' + S.torFallbackReason : '');
 }
@@ -1326,6 +1451,9 @@ function vpnFormHtml() {
         <div><label>Server / host</label><input class="inp" data-v="host" value="${esc(v.host)}" placeholder="e.g. 127.0.0.1, ::1, or proxy.example.com" spellcheck="false"></div>
         <div><label>Port</label><input class="inp" data-v="port" value="${esc(v.port)}" placeholder="1080" spellcheck="false"></div>
         <div class="full"><label>Bypass list</label><input class="inp" data-v="bypass" value="${esc(v.bypass)}" placeholder="<local>;*.example.com" spellcheck="false"></div>
+        <div class="full vpn-note" style="padding:0">On a managed network, use the proxy address supplied by your network administrator.</div>
+        ${v.enabled && !S.vpnError && ['http', 'https'].includes(v.type) ?
+          `<div class="full"><button type="button" class="btn sm" id="vpn-auth" ${disabled}>Proxy sign-in</button></div>` : ''}
         <div class="full vpn-note" style="padding:0">Each bypass rule connects to matching destinations directly and exposes your network address to them. Leave this empty to proxy all matching web traffic.</div>
       </div>`}
     ${S.vpnBusy && tor ? '<button class="btn sm" id="vpn-cancel">Stop connecting</button>' : ''}
@@ -1361,6 +1489,16 @@ function bindVpnForm(root, rerender) {
   $('#vpn-toggle', root).addEventListener('change', async e => { await setVpn(e.target.checked); rerender(); });
   $('#vpn-cancel', root)?.addEventListener('click', () => api.cancelTor());
   $('#vpn-retry', root)?.addEventListener('click', () => setVpn(true));
+  $('#vpn-auth', root)?.addEventListener('click', async () => {
+    const endpoint = await api.proxyAuthEndpoint().catch(() => null);
+    if (!endpoint) return toast('Enable the HTTP or HTTPS proxy first.', 'err');
+    closePop();
+    const fields = await modal(`Sign in to ${endpoint}`, [{ label: 'Proxy username' }, { label: 'Proxy password', secret: true }], 'Sign in');
+    if (!fields) return;
+    const result = await api.setProxyCredentials(endpoint, ...fields).catch(() => null);
+    if (!result?.ok) return toast(result?.error || 'Could not set proxy credentials.', 'err');
+    toast('Proxy credentials are ready for this session. Reload the page to retry.', 'ok', 5000);
+  });
   $('#vpn-check', root).addEventListener('click', async () => { $('#vpn-ip', root).textContent = 'Checking…'; await checkIp(); const el = $('#vpn-ip', root); if (el) el.innerHTML = ipText(); });
 }
 function vpnPopover() {
@@ -1415,7 +1553,7 @@ function accountHtml() {
     '<div class="acct-links"><button class="btn sm" data-g="gmail">Gmail</button><button class="btn sm" data-g="youtube">YouTube</button><button class="btn sm" data-g="drive">Drive</button><button class="btn sm" data-g="account">Manage account</button></div>' +
     '<div class="acct-links"><button class="btn sm" data-g="signout">Open Google sign-out</button>' +
     '<button class="btn sm" data-google-clear>Clear Google session</button></div>' +
-    '<p class="acct-note">Google handles sign-in. Nexio keeps this session separate from regular tabs and Chrome extensions.</p></div>';
+    '<p class="acct-note">YouTube, Gmail and Drive share this session. Right-click a tab to open it in the Google session or your default browser.</p></div>';
 }
 function bindAccount(root) {
   $$('[data-g]', root).forEach(button => button.addEventListener('click', async () => {
@@ -1461,7 +1599,7 @@ function mergeImport(res, label) {
     const seen = new Set(S.history.map(h => h.url + '|' + h.time));
     for (const h of res.history) if (!seen.has(h.url + '|' + h.time)) { S.history.push({ url: h.url, title: h.title, time: h.time, fav: null }); nh++; }
     S.history.sort((a, b) => b.time - a.time);
-    S.history = S.history.slice(0, 5000);
+    S.history = S.history.slice(0, HISTORY_LIMIT);
   }
   if (nb) bookmarkSaveChanges();
   saveHistory();
@@ -2377,6 +2515,14 @@ function wireChrome() {
   $('#btn-fwd').addEventListener('contextmenu', e => { e.preventDefault(); navHistoryMenu(e, 1); });
 
   api.on('open-tab', ({ url, background, incognito, google }) => createTab(url, { background, incognito, google, afterActive: true }));
+  api.on('cert-error', info => {
+    if (!info || typeof info.url !== 'string') return;
+    const t = tabs.find(x => x.view && !x.internal && (() => { try { return x.view.getWebContentsId() === info.wcId; } catch { return false; } })());
+    if (!t) return;
+    t.certError = info;
+    if (!t.error) t.error = { code: info.error, desc: info.error, url: info.url };
+    if (t === active) renderError(t);
+  });
   api.on('google:cleared', () => {
     closePop();
     if (tabs.length && tabs.every(t => t.google)) createTab('emi://newtab', { background: true });
@@ -2473,7 +2619,7 @@ function navHistoryMenu(e, dir) {
     { title: 'GitHub', url: 'https://github.com/' },
     { title: 'Wikipedia', url: 'https://www.wikipedia.org/' }
   ]);
-  S.history = data.history || [];
+  S.history = Array.isArray(data.history) ? data.history.slice(0, HISTORY_LIMIT) : [];
   S.downloads = (data.downloads || []).map(d => d.state === 'progressing' ? { ...d, state: 'interrupted' } : d);
   nxInitChrome(data.favs);
   applySettings();

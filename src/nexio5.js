@@ -592,7 +592,7 @@ renderNewTab = function (el) {
     if (!box.isConnected || !d) return;
     if (d.error) { box.innerHTML = `<span class="wx-ic">${icon('cloud')}</span><span class="wx-t"><small>${esc(d.error)}</small></span>`; return; }
     const [label, ic] = NX_WCODE(d.code);
-    box.innerHTML = `<span class="wx-ic">${icon(d.code === 0 && !d.day ? 'moon' : ic)}</span><span class="wx-t"><b>${d.temp}${d.unit}</b><small>${esc(label)} · ${esc(d.place)}</small><small>H ${d.hi}° · L ${d.lo}°</small></span>`;
+    box.innerHTML = `<span class="wx-ic">${icon(d.code === 0 && !d.day ? 'moon' : ic)}</span><span class="wx-t"><b>${esc(d.temp)}${esc(d.unit)}</b><small>${esc(label)} · ${esc(d.place)}</small><small>H ${esc(d.hi)}° · L ${esc(d.lo)}°</small></span>`;
     box.classList.add('in');
   });
 };
@@ -669,7 +669,7 @@ mainMenu = function () {
   const m = openPop && openPop.el;
   const ref = m && [...$$('.mi', m)].find(b => /Workspaces/.test(b.textContent));
   if (!ref) return;
-  const mk = (ic, label, k, run) => { const b = document.createElement('button'); b.className = 'mi'; b.innerHTML = `${icon(ic)}<span>${label}</span>${k ? `<span class="k">${k}</span>` : ''}`; b.onclick = () => { closePop(); setTimeout(run, 30); }; return b; };
+  const mk = (ic, label, k, run) => { const b = document.createElement('button'); b.className = 'mi'; b.innerHTML = `${icon(ic)}<span>${esc(label)}</span>${k ? `<span class="k">${esc(k)}</span>` : ''}`; b.onclick = () => { closePop(); setTimeout(run, 30); }; return b; };
   ref.after(mk('cpu', 'Task manager', 'Shift+Esc', nxTaskManager), mk('search', 'Search tabs', 'Ctrl+Shift+A', nxTabSearch), mk('speak', 'Read aloud', 'Alt+R', nxReadAloud));
 };
 

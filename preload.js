@@ -2,7 +2,7 @@
 // made by ur local weird furry tech dude — coded by kaffein (fork changes)
 const { contextBridge, ipcRenderer } = require('electron');
 
-const CHANNELS = ['open-tab', 'shortcut', 'download', 'download:clear', 'adblock', 'win-state', 'tor', 'app-closing', 'app:update-available', 'ctx', 'perm-request', 'perm-cancel', 'zoom-wheel', 'pw-save', 'pw-fill', 'pw-cancel', 'toast', 'store-sync', 'slop:reaction', 'google:cleared', 'site-graph:changed', 'guest-gesture', 'threat', 'os-theme', 'error-reporting:changed'];
+const CHANNELS = ['open-tab', 'shortcut', 'download', 'download:clear', 'adblock', 'win-state', 'tor', 'app-closing', 'app:update-available', 'ctx', 'perm-request', 'perm-cancel', 'zoom-wheel', 'pw-save', 'pw-fill', 'pw-cancel', 'toast', 'store-sync', 'slop:reaction', 'google:cleared', 'site-graph:changed', 'guest-gesture', 'threat', 'cert-error', 'os-theme', 'error-reporting:changed'];
 const inv = (ch, ...a) => ipcRenderer.invoke(ch, ...a);
 
 contextBridge.exposeInMainWorld('emi', {
@@ -15,18 +15,25 @@ contextBridge.exposeInMainWorld('emi', {
   },
   notebook: {
     list: () => inv('notebook:list'),
+    highlight: (language, text) => inv('notebook:highlight', language, text),
     edit: (action, change) => inv('notebook:edit', action, change)
   },
+  openInDefaultBrowser: (id, url) => inv('page:open-in-default-browser', id, url),
   storeSet: (k, v) => ipcRenderer.send('store:set', k, v),
   win: (a, fade) => ipcRenderer.send('win', a, fade),
   proxyStartup: () => inv('proxy:startup'),
   setProxy: cfg => inv('proxy:set', cfg),
+  proxyAuthEndpoint: () => inv('proxy:auth-endpoint'),
+  setProxyCredentials: (endpoint, username, password) => inv('proxy:credentials', endpoint, username, password),
   torAvailable: () => inv('tor:available'),
   cancelTor: () => inv('tor:cancel'),
   checkIp: () => inv('net:ip'),
+  slopWeather: city => inv('slop:weather', city),
   allowThreat: host => ipcRenderer.send('net:allow-threat', host),
   preconnect: (url, incognito) => ipcRenderer.send('net:preconnect', url, !!incognito),
   allowHttp: (id, url) => inv('net:allow-http', id, url),
+  allowCert: (id, url, fingerprint, error) => inv('net:allow-cert', id, url, fingerprint, error),
+  openExternal: url => inv('shell:open-external', url),
   clearData: what => inv('data:clear', what),
   dl: (action, id, started, retryTab) => inv('dl', action, id, started, retryTab),
   exportSettings: json => inv('settings:export', json),

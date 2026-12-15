@@ -22,17 +22,20 @@ const { PLUGINS, settingsCss } = require('./lib/plugins');
 const { createAdblock } = require('./lib/adblock');
 const { createMalwareGuard } = require('./lib/malware');
 const { consentVerdict } = require('./lib/cookie-consent');
+const { weatherCity, fetchWeather } = require('./lib/slop-weather');
 const { memoryStatus } = require('./lib/system-memory');
 const { windowOptions, applyMaterial, preferredMaterial, resolveMaterial, materialSupported, lightGlassSupported, wallpaperGlassSupported } = require('./lib/window-material');
 const { createExtensions } = require('./lib/extensions');
 const { downloadStorePackage } = require('./lib/store-download');
 const { mediaPermissionNames, isOneTimePermission, savedPermissionDecision, migrateMediaPermissions } = require('./lib/site-permissions');
-const { proxyEndpoint, setFixedProxy } = require('./lib/proxy-settings');
+const { proxyEndpoint, matchesProxyChallenge, setFixedProxy } = require('./lib/proxy-settings');
 const { torAttempts } = require('./lib/tor-bridges');
 const { privateSessionLifetime } = require('./lib/private-session');
 const { createErrorReporting } = require('./lib/error-reporting');
 const { errorReportEndpoint, isCrashReason } = require('./lib/error-report-schema');
 const { watchWindowsCrash } = require('./lib/windows-crash');
+const { createCertExceptions, canBypassCertificate } = require('./lib/cert-exceptions');
+const { isAllowedWebviewUrl, isAllowedTabUrl, isAllowedExternalUrl } = require('./lib/url-security');
 
 const APP_NAME = 'Nexio';
 const IS_WIN = process.platform === 'win32';
@@ -254,7 +257,7 @@ const SHORTCUTS = new Set([
   'ctrl+tab', 'ctrl+shift+tab', 'ctrl+f', 'ctrl+h', 'ctrl+j', 'ctrl+d', 'ctrl+shift+b', 'ctrl+=',
   'ctrl+shift+=', 'ctrl+-', 'ctrl+0', 'f11', 'f12', 'alt+left', 'alt+right', 'ctrl+p', 'ctrl+,',
   'alt+home', 'ctrl+shift+delete', 'ctrl+u', 'ctrl+shift+i', 'ctrl+shift+o', 'ctrl+shift+p', 'ctrl+shift+s', 'f9', 'ctrl+shift+x', 'ctrl+shift+e', 'f7', 'ctrl+/',
-  'shift+escape', 'ctrl+shift+a', 'alt+r', 'ctrl+shift+g', 'ctrl+n', 'ctrl+shift+f', 'ctrl+shift+l', 'ctrl+shift+m', 'ctrl+alt+g', 'alt+f', 'ctrl+shift+d', 'ctrl+shift+f5', 'ctrl+shift+left', 'ctrl+shift+right', 'ctrl+shift+y'
+  'shift+escape', 'ctrl+shift+a', 'alt+r', 'ctrl+shift+g', 'ctrl+n', 'ctrl+shift+f', 'ctrl+shift+l', 'ctrl+shift+m', 'ctrl+alt+g', 'ctrl+alt+a', 'alt+f', 'ctrl+shift+d', 'ctrl+shift+f5', 'ctrl+shift+left', 'ctrl+shift+right', 'ctrl+shift+y'
 ]);
 function comboFromInput(i) {
   const parts = [];
@@ -409,9 +412,13 @@ function hardenShell(w) {
   w.webContents.on('will-attach-webview', (event, wp, params) => {
     if (!PAGE_PARTITIONS.includes(params.partition) ||
         (params.partition === PART_INCOG && privateLifetime.blocked)) return event.preventDefault();
+    if (!isAllowedWebviewUrl(params.src, { allowExtension: params.partition === PART_MAIN })) return event.preventDefault();
     if (params.partition === PART_GOOGLE && (clearingGoogle || !allowedGoogleNavigation(params.src))) return event.preventDefault();
+    const aiSidebar = wp.nexioAiSidebar === true;
+    if (aiSidebar && (params.partition !== PART_MAIN || privateShells.has(w.webContents))) return event.preventDefault();
+    delete wp.nexioAiSidebar;
     delete wp.preload;
-    if (params.partition === PART_MAIN) wp.preload = path.join(__dirname, 'lib', 'password-preload.js');
+    if (params.partition === PART_MAIN && !aiSidebar) wp.preload = path.join(__dirname, 'lib', 'password-preload.js');
     wp.nodeIntegration = false; wp.nodeIntegrationInSubFrames = false;
     wp.contextIsolation = true; wp.sandbox = true; wp.webSecurity = true;
     wp.plugins = true; // Chromium's built-in PDF viewer
@@ -450,7 +457,7 @@ function createExtraWindow({ urls = [], incognito = false, x, y, width, height }
   });
   extraWins.add(w);
   if (incognito) privateShells.add(w.webContents);
-  winInit.set(w.webContents.id, { urls: urls.filter(u => typeof u === 'string' && /^(https?:|emi:|file:)/.test(u)).slice(0, 50), incognito: !!incognito });
+  winInit.set(w.webContents.id, { urls: urls.filter(u => isAllowedTabUrl(u)).slice(0, 50), incognito: !!incognito });
   hardenShell(w);
   showShell(w, true);
   w.loadFile(path.join(__dirname, 'src', 'index.html'));
@@ -494,6 +501,7 @@ const pageBlocked = new Map(); // guest webContents id -> ads blocked since its 
 const AD_MILESTONES = [10, 25, 50, 100, 250, 500];
 const TOTAL_MILESTONES = [100, 1000, 5000, 10000, 50000, 100000];
 const httpAllowed = new WeakMap();
+const certExceptions = createCertExceptions();
 const isLocalHost = h => /^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)$/.test(h) || /\.(local|lan|internal|test|localhost)$/.test(h);
 const adblockOn = srcUrl => {
   const s = settings();
@@ -1119,6 +1127,9 @@ function stopTor() {
 
 const proxySessions = () => [...PAGE_PARTITIONS.map(p => session.fromPartition(p)), session.defaultSession];
 const invalidateProxyConnections = () => Promise.all(proxySessions().map(s => s.closeAllConnections()));
+let customProxyEndpoint = null;
+let customProxyCredentials = null;
+let customProxyCredentialRequest;
 
 function configureProxy(cfg) {
   proxyWork?.abort();
@@ -1127,8 +1138,13 @@ function configureProxy(cfg) {
   proxyEnabled = !!cfg?.enabled;
   torPrivacy = proxyEnabled && cfg.mode === 'tor';
   proxyBlocked = true;
+  const previousEndpoint = customProxyEndpoint;
+  customProxyEndpoint = null;
+  customProxyCredentials = null;
+  customProxyCredentialRequest = null;
   errorReporting.refreshPreference();
   if (torPrivacy) {
+    certExceptions.clear();
     clearPasswordPrompts();
     for (const [id, request] of pendingPerms) {
       if (TOR_BLOCKED_PERMS.has(request.permission)) finishPermission(id, false, true);
@@ -1137,6 +1153,7 @@ function configureProxy(cfg) {
   const next = proxyQueue.then(async () => {
     try {
       await invalidateProxyConnections();
+      if (previousEndpoint) await Promise.all(proxySessions().map(s => s.clearAuthCache()));
       return work.signal.aborted ? cancelledProxy() : await applyProxy(cfg, work.signal);
     }
     catch { return { error: 'Could not apply proxy settings. Web requests are blocked.' }; }
@@ -1200,10 +1217,13 @@ async function applyProxy(cfg, signal) {
     }
     await stopTor();
     if (!cfg.host || !cfg.port) return { error: 'Enter a proxy host and port first.' };
-    const endpoint = proxyEndpoint(cfg.type ?? 'http', cfg.host, cfg.port);
+    const type = cfg.type ?? 'http';
+    const endpoint = proxyEndpoint(type, cfg.host, cfg.port);
     if (!endpoint) return { error: 'That proxy protocol or address does not look right.' };
     const bypass = typeof cfg.bypass === 'string' ? cfg.bypass.trim() : '';
     await setFixedProxy(sessions, endpoint, bypass);
+    if (signal.aborted) return cancelledProxy();
+    if (type === 'http' || type === 'https') customProxyEndpoint = endpoint;
     return { ok: true, rules: endpoint.rules };
   }
   await stopTor();
@@ -1213,6 +1233,43 @@ async function applyProxy(cfg, signal) {
   }
   return { ok: true, rules: 'direct' };
 }
+
+app.on('login', (event, wc, details, challenge, reply) => {
+  if (proxyBlocked || !customProxyCredentials || details.firstAuthAttempt === false ||
+      !matchesProxyChallenge(customProxyEndpoint, challenge)) return;
+  if (wc && (wc.isDestroyed() || !proxySessions().includes(wc.session))) return;
+  event.preventDefault();
+  reply(customProxyCredentials.username, customProxyCredentials.password);
+});
+
+app.on('certificate-error', (event, wc, url, error, certificate, callback) => {
+  event.preventDefault();
+  if (!wc || wc.isDestroyed()) return callback(false);
+  const privateSession = wc.session === session.fromPartition(PART_INCOG);
+  const google = isGoogleTab(wc);
+  const mainSession = wc.session === session.fromPartition(PART_MAIN);
+  const canBypass = mainSession && canBypassCertificate({ privateSession, google, tor: torPrivacy }) && !proxyBlocked;
+  const fingerprint = certificate?.fingerprint || '';
+  if (canBypass && certExceptions.isAllowed(url, fingerprint, error)) {
+    return callback(true);
+  }
+  callback(false);
+  if (wc.getType() === 'webview') {
+    const owner = guestOwner(wc);
+    const host = (URL.parse(url) || {}).hostname || '';
+    sendTo(owner, 'cert-error', {
+      wcId: wc.id, url, host, error: String(error || 'ERR_CERT_INVALID'),
+      issuer: certificate?.issuerName || '', subject: certificate?.subjectName || '',
+      validExpiry: certificate?.validExpiry || 0, fingerprint, canBypass
+    });
+    if (!privateSession && !google) slopReact(owner, 'cert', { host });
+  }
+});
+
+app.on('select-client-certificate', (event, _wc, _url, _certificateList, callback) => {
+  event.preventDefault();
+  callback();
+});
 
 /* ------------------------------------------------------------------ */
 /*  Page webviews                                                      */
@@ -1287,10 +1344,15 @@ app.on('web-contents-created', (_e, wc) => {
     const owner = guestOwner(wc);
     if (owner) popupOwners.set(child.webContents, owner.webContents);
   });
-  wc.setWindowOpenHandler(({ url, disposition }) => {
+  wc.setWindowOpenHandler(({ url, disposition, frameName, postBody }) => {
     if (!/^(https?|about|blob|data):/i.test(url)) return { action: 'deny' };
     if (isGoogleTab(wc) && (clearingGoogle || !allowedGoogleNavigation(url))) return { action: 'deny' };
-    if (disposition === 'new-window') {
+    // Sign-in SDKs can open a blank window and navigate it after receiving the WindowProxy.
+    // Keep Chromium's opener and request intact instead of replaying the URL in a new tab.
+    const opensNamedWindow = frameName && !frameName.startsWith('_');
+    const needsNativeWindow = (disposition === 'default' || disposition === 'foreground-tab') &&
+      (url === 'about:blank' || (url.startsWith('https:') && (opensNamedWindow || postBody || isGoogleLogin(url))));
+    if (disposition === 'new-window' || needsNativeWindow) {
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
@@ -1437,7 +1499,15 @@ handle('pw:status', () => vault ? { available: vault.available(), hasPin: vault.
 handle('pw:list', () => { pwGuard(); return vault.list(); });
 handle('pw:reveal', (_e, id) => { pwGuard(); const it = vault.get(id); return it ? it.password : null; });
 handle('pw:copy', (_e, id, what) => { pwGuard(); const it = vault.get(id); if (!it) return false; copySecret(what === 'user' ? it.username : it.password); return true; });
-handle('pw:add', (_e, origin, username, password) => { pwGuard(); if (!/^https?:\/\//.test(origin) || !password) throw new Error('Enter a website and a password'); return vault.upsert(origin, username, password); });
+handle('pw:add', (_e, origin, username, password) => {
+  pwGuard();
+  if (typeof origin !== 'string' || origin.length > 2048 || !/^https?:\/\//.test(origin) ||
+      typeof username !== 'string' || username.length > 300 ||
+      typeof password !== 'string' || !password || password.length > 1024) {
+    throw new Error('Enter a website and a password');
+  }
+  return vault.upsert(origin, username, password);
+});
 handle('pw:edit', (_e, id, fields) => { pwGuard(); return vault.edit(id, fields || {}); });
 handle('pw:remove', (_e, id) => { pwGuard(); vault.remove(id); return true; });
 handle('pw:unlock', (_e, pin) => vault.unlock(pin));
@@ -1451,7 +1521,11 @@ handle('pw:set-pin', (_e, pin) => {
   } catch (e) { return { error: e.message }; }
 });
 handle('pw:generate', (_e, len, sym) => vault.generate(Math.max(8, Math.min(64, len | 0 || 18)), sym !== false));
-handle('pw:copy-text', (_e, text) => { copySecret(String(text || '')); return true; });
+handle('pw:copy-text', (_e, text) => {
+  if (typeof text !== 'string' || text.length > 8192) return false;
+  copySecret(text);
+  return true;
+});
 handle('pw:never', () => { pwGuard(); return vault.neverList(); });
 handle('pw:never-remove', (_e, o) => { pwGuard(); vault.removeNever(o); return true; });
 handle('pw:import', async () => {
@@ -1525,6 +1599,24 @@ handle('page:qr', async (_e, text) => {
   return require('qrcode').toDataURL(text, { margin: 1, width: 280, errorCorrectionLevel: 'M', color: { dark: '#0b0b0c', light: '#ffffff' } });
 });
 handle('app:default', () => ({ isDefault: app.isDefaultProtocolClient('https'), platform: process.platform }));
+handle('shell:open-external', async (_e, url) => {
+  if (proxyEnabled || proxyBlocked || !isAllowedExternalUrl(url)) return false;
+  try { await shell.openExternal(url); return true; } catch { return false; }
+});
+handle('page:open-in-default-browser', async (e, wcId, expectedUrl) => {
+  const wc = ownedGuest(e.sender, wcId);
+  if (!wc || wc.getURL() !== expectedUrl || wc.session === session.fromPartition(PART_INCOG)) return 'unavailable';
+  const target = URL.parse(expectedUrl);
+  if (!target || target.protocol !== 'https:' || target.username || target.password) return 'unavailable';
+  if (proxyEnabled || proxyBlocked) return 'proxy';
+  if (app.isDefaultProtocolClient('https')) return 'default';
+  try {
+    await shell.openExternal(target.href);
+    return 'opened';
+  } catch {
+    return 'unavailable';
+  }
+});
 handle('app:make-default', async () => {
   if (IS_WIN) {
     if (!app.isPackaged || process.env.PORTABLE_EXECUTABLE_FILE) {
@@ -1592,6 +1684,7 @@ handle('store:get', () => {
 });
 
 const { readNotebook, editNotebook } = require('./lib/notebook');
+const { highlightNote } = require('./lib/note-highlight');
 const privateShells = new WeakSet();
 let liveNotebook;
 function notebookState() {
@@ -1599,6 +1692,7 @@ function notebookState() {
   return liveNotebook;
 }
 handle('notebook:list', e => privateShells.has(e.sender) ? null : notebookState());
+handle('notebook:highlight', (_e, language, text) => highlightNote(language, text));
 handle('notebook:edit', (e, action, change) => {
   if (!profileWritable || privateShells.has(e.sender)) return { error: 'The notepad is unavailable here.' };
   const result = editNotebook(notebookState(), action, change);
@@ -1676,7 +1770,7 @@ handle('win:new', (_e, opts = {}) => { createExtraWindow({ urls: Array.isArray(o
 handle('win:init', e => { const d = winInit.get(e.sender.id) || null; winInit.delete(e.sender.id); return { secondary: !(alive() && e.sender === win.webContents), ...(d || {}) }; });
 handle('win:list', e => shellWins().filter(w => w.webContents !== e.sender).map(w => ({ id: w.webContents.id, title: w.getTitle(), bounds: w.getBounds() })));
 // drop a dragged tab onto another Nexio window
-handle('win:send-tab', (_e, targetId, url, incognito) => { const w = shellWins().find(x => x.webContents.id === targetId); if (!w || typeof url !== 'string') return false; sendTo(w, 'open-tab', { url, incognito: !!incognito }); w.focus(); return true; });
+handle('win:send-tab', (_e, targetId, url, incognito) => { const w = shellWins().find(x => x.webContents.id === targetId); if (!w || !isAllowedTabUrl(url)) return false; sendTo(w, 'open-tab', { url, incognito: !!incognito }); w.focus(); return true; });
 handle('win:cursor', () => { const p = screen.getCursorScreenPoint(); return { x: p.x, y: p.y }; });
 
 on('win', (e, a, fade) => {
@@ -1705,6 +1799,31 @@ on('win', (e, a, fade) => {
 });
 
 handle('proxy:set', (_e, cfg) => configureProxy(cfg));
+handle('proxy:auth-endpoint', () => proxyBlocked ? null : customProxyEndpoint?.rules ?? null);
+handle('proxy:credentials', async (_e, expectedRules, username, password) => {
+  if (proxyBlocked || !customProxyEndpoint || customProxyEndpoint.rules !== expectedRules) {
+    return { error: 'The configured proxy changed. Open the proxy settings and try again.' };
+  }
+  if (typeof username !== 'string' || typeof password !== 'string' || !username ||
+      username.length > 512 || password.length > 4096 || /[\r\n\0]/.test(username + password)) {
+    return { error: 'Enter valid proxy credentials.' };
+  }
+  const endpoint = customProxyEndpoint;
+  const request = customProxyCredentialRequest = {};
+  customProxyCredentials = null;
+  try {
+    await Promise.all(proxySessions().map(async s => {
+      await s.clearAuthCache();
+      await s.closeAllConnections();
+    }));
+  }
+  catch { return { error: 'Could not reset the proxy sign-in. Retry the proxy connection and try again.' }; }
+  if (proxyBlocked || customProxyEndpoint !== endpoint || customProxyCredentialRequest !== request) {
+    return { error: 'The proxy sign-in changed. Try again.' };
+  }
+  customProxyCredentials = { username, password };
+  return { ok: true };
+});
 handle('tor:cancel', () => {
   if (!torPrivacy || !proxyWork) return false;
   proxyWork.abort();
@@ -1716,6 +1835,33 @@ handle('proxy:startup', async e => {
   return torStatus?.error ? { error: torStatus.error } : result;
 });
 handle('tor:available', () => ({ bundled: !!bundledTor(), bridge: !!lyrebird() }));
+const slopWeatherRequests = new WeakMap();
+handle('slop:weather', (e, input) => {
+  if (input === null) { slopWeatherRequests.delete(e.sender); return null; }
+  if (!settings().slop || privateShells.has(e.sender) || proxyBlocked || torPrivacy) {
+    return { error: 'Weather is unavailable in this browsing session.' };
+  }
+  const city = weatherCity(input);
+  if (!city) return { error: 'Enter a city name and, if needed, a country.' };
+  const previous = slopWeatherRequests.get(e.sender);
+  const route = proxyQueue;
+  if (previous?.city === city && previous.route === route && previous.expires > Date.now()) return previous.result;
+  if (previous?.pending) return { error: 'A weather lookup is already running.' };
+  const item = { city, route, pending: true, expires: Date.now() + 30 * 60_000 };
+  const allowed = () => settings().slop && !e.sender.isDestroyed() && !proxyBlocked && !torPrivacy &&
+    route === proxyQueue && slopWeatherRequests.get(e.sender) === item;
+  const browsingSession = session.fromPartition(PART_MAIN);
+  slopWeatherRequests.set(e.sender, item);
+  item.result = fetchWeather(city, (url, init) => {
+    if (!allowed()) throw new Error('Weather request cancelled');
+    return browsingSession.fetch(url, init);
+  }).then(data => allowed() ? data || { error: 'Open-Meteo could not find that city.' } : null,
+    () => {
+      item.expires = Date.now() + 60_000;
+      return allowed() ? { error: 'Could not reach Open-Meteo.' } : null;
+    }).finally(() => { item.pending = false; });
+  return item.result;
+});
 handle('net:ip', async () => {
   if (proxyBlocked) return { error: 'Web requests are blocked' };
   const isTor = torPrivacy, currentRoute = proxyQueue;
@@ -1736,13 +1882,19 @@ handle('net:allow-http', (e, id, url) => {
   httpAllowed.set(wc, { origin: target.origin, expires: Date.now() + 5 * 60 * 1000 });
   return true;
 });
+handle('net:allow-cert', (e, id, url, fingerprint, error) => {
+  const wc = ownedGuest(e.sender, id);
+  if (!wc || wc.session !== session.fromPartition(PART_MAIN) || torPrivacy || proxyBlocked) return false;
+  if (!canBypassCertificate({ privateSession: false, google: isGoogleTab(wc), tor: torPrivacy })) return false;
+  return certExceptions.allow(url, fingerprint, error);
+});
 
 on('net:preconnect', (_e, url, incognito) => {
   if (proxyBlocked || proxyEnabled || (incognito && (!privateLifetime.inUse || privateLifetime.blocked))) return;
   try { if (/^https?:\/\//.test(url)) session.fromPartition(incognito ? PART_INCOG : PART_MAIN).preconnect({ url, numSockets: 1 }); } catch { }
 });
 // "Open anyway" on the dangerous-site warning: this host, until Nexio restarts
-on('net:allow-threat', (_e, host) => malware.allow(host));
+on('net:allow-threat', (_e, host) => { if (typeof host === 'string' && host.length > 0 && host.length <= 255) malware.allow(host); });
 
 handle('data:clear', async (_e, what) => {
   for (const p of PAGE_PARTITIONS) {
@@ -1751,6 +1903,7 @@ handle('data:clear', async (_e, what) => {
     if (what === 'cookies') await s.clearStorageData({ storages: ['cookies'] });
     if (what === 'all') await s.clearStorageData();
   }
+  if (what === 'all') certExceptions.clear();
   if (what === 'perms' || what === 'all') { store.perms = {}; saveStore(); }
   return true;
 });
@@ -2014,7 +2167,11 @@ handle('perm:list', () => Object.entries(store.perms || {}).flatMap(([key, allow
       (allow && isOneTimePermission(permission))) return [];
   return [{ origin, permission, allow, canAllow: !isOneTimePermission(permission) }];
 }));
-handle('perm:forget', (_e, origin, permission) => { if (store.perms) { delete store.perms[origin + '|' + permission]; saveStore(); } return true; });
+handle('perm:forget', (_e, origin, permission) => {
+  if (typeof origin !== 'string' || typeof permission !== 'string' || origin.length > 512 || permission.length > 80) return false;
+  if (store.perms) { delete store.perms[origin + '|' + permission]; saveStore(); }
+  return true;
+});
 handle('perm:set', (_e, origin, permission, allow) => {
   if (typeof origin !== 'string' || origin !== siteOrigin(origin) || typeof permission !== 'string' ||
       !/^[\w-]{1,80}$/.test(permission) || permission === 'media' || DEVICE_PERMS.has(permission) ||
@@ -2134,6 +2291,7 @@ handle('tab:kill', (e, id) => {
 // plugins + extensions
 handle('plugins:list', () => PLUGINS.map(p => ({ id: p.id, name: p.name, desc: p.desc, icon: p.icon, on: pluginOn(p) })));
 handle('plugins:set', (_e, id, value) => {
+  if (typeof id !== 'string' || !PLUGINS.some(p => p.id === id)) return false;
   const s = store.settings = store.settings || {};
   s.plugins = { ...(s.plugins || {}), [id]: !!value };
   saveStore();

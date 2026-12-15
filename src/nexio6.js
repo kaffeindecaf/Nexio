@@ -211,7 +211,7 @@ api.on('store-sync', d => {
     if (typeof nxApplyVTabs === 'function') nxApplyVTabs();
     if (active && active.internal && (theme !== S.settings.theme || active.internal !== 'settings')) renderInternal(active.internal);
   } else if (key === 'bookmarks') { loadBookmarkLibrary(value); renderBookmarksBar(); updateNav(); refreshBookmarkLibrary(); }
-  else if (key === 'history' && Array.isArray(value)) S.history = value;
+  else if (key === 'history' && Array.isArray(value)) S.history = value.slice(0, HISTORY_LIMIT);
 });
 const nxTabMenu6 = tabMenu;
 tabMenu = function (t, e) {
@@ -658,7 +658,7 @@ mainMenu = function () {
   nxMainMenu6();
   const m = openPop && openPop.el;
   if (!m) return;
-  const mk = (ic, label, k, run) => { const b = document.createElement('button'); b.className = 'mi'; b.innerHTML = `${icon(ic)}<span>${label}</span>${k ? `<span class="k">${k}</span>` : ''}`; b.onclick = () => { closePop(); setTimeout(run, 30); }; return b; };
+  const mk = (ic, label, k, run) => { const b = document.createElement('button'); b.className = 'mi'; b.innerHTML = `${icon(ic)}<span>${esc(label)}</span>${k ? `<span class="k">${esc(k)}</span>` : ''}`; b.onclick = () => { closePop(); setTimeout(run, 30); }; return b; };
   const first = $('.mi', m);
   if (first) first.after(mk('window', 'New window', 'Ctrl+N', () => nxNewWindow()));
   const ref = [...$$('.mi', m)].find(b => /Read aloud/.test(b.textContent));
