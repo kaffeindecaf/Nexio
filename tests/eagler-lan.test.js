@@ -83,18 +83,26 @@ test('broadcastAddresses computes directed IPv4 broadcasts across multiple adapt
   assert.deepEqual(broadcastAddresses({}), ['255.255.255.255']);
 });
 
-test('createInvite and parseInvite handle NEXIO-MC1 invites, raw join codes, and invalid inputs', () => {
+test('createInvite and parseInvite handle NEXIO-MC1 invites, version round-trip, raw join codes, and invalid inputs', () => {
   const created = createInvite({
     worldName: 'Survival Base',
     joinCode: 'abc123',
     relayUrl: DEFAULT_RELAYS[1],
-    hostName: 'Alex Player'
+    hostName: 'Alex Player',
+    version: '1.12.2'
   });
   assert.equal(created.ok, true);
   assert.ok(created.invite.startsWith('NEXIO-MC1:'));
   assert.equal(created.joinCode, 'abc123');
   assert.equal(created.relayUrl, DEFAULT_RELAYS[1]);
   assert.equal(created.worldName, 'Survival Base');
+  assert.equal(created.version, '1.12.2');
+
+  // Verify `ver` is stored in encoded payload
+  const rawPayload = JSON.parse(
+    Buffer.from(created.invite.slice('NEXIO-MC1:'.length), 'base64url').toString('utf8')
+  );
+  assert.equal(rawPayload.ver, '1.12.2');
 
   const parsed = parseInvite(created.invite);
   assert.deepEqual(parsed, {
@@ -102,7 +110,26 @@ test('createInvite and parseInvite handle NEXIO-MC1 invites, raw join codes, and
     worldName: 'Survival Base',
     joinCode: 'abc123',
     relayUrl: DEFAULT_RELAYS[1],
-    hostName: 'Alex_Player'
+    hostName: 'Alex_Player',
+    version: '1.12.2'
+  });
+
+  // Backwards compatibility: older invite without `ver` defaults version to ''
+  const legacyInvite = 'NEXIO-MC1:' + Buffer.from(JSON.stringify({
+    v: 1,
+    w: 'Old World',
+    c: 'old_99',
+    r: DEFAULT_RELAYS[0],
+    h: 'Steve'
+  }), 'utf8').toString('base64url');
+  const legacyParsed = parseInvite(legacyInvite);
+  assert.deepEqual(legacyParsed, {
+    ok: true,
+    worldName: 'Old World',
+    joinCode: 'old_99',
+    relayUrl: DEFAULT_RELAYS[0],
+    hostName: 'Steve',
+    version: ''
   });
 
   const rawParsed = parseInvite('  xy-99_Z  ');
@@ -111,7 +138,8 @@ test('createInvite and parseInvite handle NEXIO-MC1 invites, raw join codes, and
     worldName: '',
     joinCode: 'xy-99_Z',
     relayUrl: DEFAULT_RELAYS[0],
-    hostName: ''
+    hostName: '',
+    version: ''
   });
 
   assert.ok(createInvite({ joinCode: 'a' }).error);
@@ -173,17 +201,20 @@ test('install, configure, persistence, setPresence, and uninstall lifecycle', t 
   const hosting = lan.setPresence({
     status: 'hosting',
     worldName: 'Skyblock',
-    joinCode: 'sky_42'
+    joinCode: 'sky_42',
+    version: '1.12.2'
   });
   assert.equal(hosting.presence.status, 'hosting');
   assert.equal(hosting.presence.worldName, 'Skyblock');
   assert.equal(hosting.presence.joinCode, 'sky_42');
   assert.equal(hosting.presence.relayUrl, DEFAULT_RELAYS[2]);
+  assert.equal(hosting.presence.version, '1.12.2');
   assert.ok(hosting.invite.startsWith('NEXIO-MC1:'));
   const decoded = lan.parseInvite(hosting.invite);
   assert.equal(decoded.ok, true);
   assert.equal(decoded.joinCode, 'sky_42');
   assert.equal(decoded.hostName, 'Builder_99_');
+  assert.equal(decoded.version, '1.12.2');
 
   const online = lan.setPresence({ status: 'online' });
   assert.equal(online.presence.status, 'online');
@@ -376,4 +407,44 @@ test('downloadClient() saves valid HTML atomically and rejects invalid/non-HTML 
   assert.equal(lan.status().localClientFile, dl.fileUrl);
   assert.equal(lan.status().cachedOffline, true);
   assert.equal(fs.existsSync(path.join(dir, 'client', 'eaglercraft-1.8.8.html')), true);
+});
+
+test('noAdminMode skips UDP socket binding, persists, and emits info notice', async t => {
+  const dir = tempDir(t);
+  const lan = createEaglerLan({
+    dir,
+    port: 0,
+    canUseLan: () => true
+  });
+  t.after(() => lan.close());
+
+  // Enable noAdminMode before installing so no UDP socket is ever bound
+  lan.configure({ noAdminMode: true });
+  const installed = lan.install();
+  await new Promise(resolve => setTimeout(resolve, 50));
+
+  assert.equal(installed.noAdminMode, true);
+  assert.equal(lan.status().lanActive, false);
+
+  const notice = lan.status().warnings.find(w => w.code === 'no_admin_mode');
+  assert.deepEqual(notice, {
+    level: 'info',
+    code: 'no_admin_mode',
+    message: 'No-Admin School Mode active — using Port 443 Relays & Room Codes (no firewall prompt or admin needed).'
+  });
+
+  // Persists across reload and still skips UDP socket
+  const reloaded = createEaglerLan({ dir, port: 0, canUseLan: () => true });
+  t.after(() => reloaded.close());
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(reloaded.status().noAdminMode, true);
+  assert.equal(reloaded.status().lanActive, false);
+  assert.ok(reloaded.status().warnings.some(w => w.code === 'no_admin_mode'));
+
+  // Turning noAdminMode off allows LAN discovery to start
+  reloaded.configure({ noAdminMode: false });
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.equal(reloaded.status().noAdminMode, false);
+  assert.equal(reloaded.status().lanActive, true);
+  assert.equal(reloaded.status().warnings.some(w => w.code === 'no_admin_mode'), false);
 });

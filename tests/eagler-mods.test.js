@@ -13,9 +13,9 @@ function tempDir(t) {
   return dir;
 }
 
-test('BUILTIN_MODS includes all 5 expected mods with valid JavaScript syntax', () => {
+test('BUILTIN_MODS includes all 6 expected mods with valid JavaScript syntax', () => {
   const ids = BUILTIN_MODS.map(m => m.id);
-  assert.deepEqual(ids, ['fps-hud', 'keystrokes', 'toggle-sprint', 'quick-zoom', 'lan-helper']);
+  assert.deepEqual(ids, ['skyblock-pack', 'fps-hud', 'keystrokes', 'toggle-sprint', 'quick-zoom', 'lan-helper']);
   for (const mod of BUILTIN_MODS) {
     assert.ok(mod.name && mod.version && mod.author && mod.description && mod.category);
     assert.equal(typeof mod.code, 'string');
@@ -25,12 +25,46 @@ test('BUILTIN_MODS includes all 5 expected mods with valid JavaScript syntax', (
   }
 });
 
+test('skyblock-pack built-in mod supports all versions, installs cleanly, and appears in enabledScripts()', t => {
+  const mod = BUILTIN_MODS.find(m => m.id === 'skyblock-pack');
+  assert.ok(mod, 'skyblock-pack should exist in BUILTIN_MODS');
+  assert.equal(mod.name, 'SkyBlock Co-op Pack');
+  assert.equal(mod.version, '1.0.0');
+  assert.equal(mod.author, 'Nexio');
+  assert.equal(mod.category, 'gamemode');
+  assert.equal(mod.allVersions, true);
+  assert.deepEqual(mod.versions, ['1.12.2', '1.8.8', '1.21', '1.5.2', 'custom']);
+  assert.equal(mod.code.includes('innerHTML'), false);
+  assert.doesNotThrow(() => new Function(mod.code));
+
+  const dir = tempDir(t);
+  const mods = createEaglerMods({ dir });
+
+  const catalogItem = mods.list().catalog.find(m => m.id === 'skyblock-pack');
+  assert.ok(catalogItem);
+  assert.equal(catalogItem.allVersions, true);
+  assert.deepEqual(catalogItem.versions, ['1.12.2', '1.8.8', '1.21', '1.5.2', 'custom']);
+  assert.equal(Object.hasOwn(catalogItem, 'code'), false);
+
+  const installed = mods.installBuiltin('skyblock-pack');
+  assert.equal(installed.ok, true);
+  assert.equal(installed.mod.id, 'skyblock-pack');
+  assert.equal(installed.mod.enabled, true);
+  assert.equal(fs.existsSync(path.join(dir, 'skyblock-pack.js')), true);
+
+  const scripts = mods.enabledScripts();
+  assert.equal(scripts.length, 1);
+  assert.equal(scripts[0].id, 'skyblock-pack');
+  assert.equal(scripts[0].name, 'SkyBlock Co-op Pack');
+  assert.doesNotThrow(() => new Function(scripts[0].code));
+});
+
 test('installBuiltin, toggle, remove, persistence, and catalog shape', t => {
   const dir = tempDir(t);
   const mods = createEaglerMods({ dir });
 
   const initial = mods.list();
-  assert.equal(initial.catalog.length, 5);
+  assert.equal(initial.catalog.length, 6);
   assert.equal(initial.installed.length, 0);
   for (const item of initial.catalog) {
     assert.equal(Object.hasOwn(item, 'code'), false);

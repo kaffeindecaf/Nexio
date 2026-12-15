@@ -40,6 +40,7 @@ const { createEaglerLan } = require('./lib/eagler-lan');
 const { createEaglerMods } = require('./lib/eagler-mods');
 const { createEaglerProfiles } = require('./lib/eagler-profiles');
 const { createRobloxFriends } = require('./lib/roblox-friends');
+const { createModrinthClient } = require('./lib/modrinth');
 
 const APP_NAME = 'Nexio';
 const IS_WIN = process.platform === 'win32';
@@ -2398,6 +2399,7 @@ let eaglerLan = null;
 let eaglerMods = null;
 let eaglerProfiles = null;
 let robloxFriends = null;
+let modrinth = null;
 handle('eagler:status', e => privateShells.has(e.sender) || !eaglerLan ? null : eaglerLan.status());
 handle('eagler:install', e => privateShells.has(e.sender) || !eaglerLan || !profileWritable ? null : eaglerLan.install());
 handle('eagler:uninstall', e => privateShells.has(e.sender) || !eaglerLan || !profileWritable ? null : eaglerLan.uninstall());
@@ -2444,6 +2446,8 @@ handle('eagler:remove-server', (e, id) => privateShells.has(e.sender) || !eagler
 handle('eagler:save-world', (e, world) => privateShells.has(e.sender) || !eaglerProfiles || !profileWritable ? { error: 'Unavailable' } : eaglerProfiles.saveWorld(world));
 handle('eagler:remove-world', (e, id) => privateShells.has(e.sender) || !eaglerProfiles || !profileWritable ? null : eaglerProfiles.removeWorld(id));
 handle('roblox:friends', (e, force) => privateShells.has(e.sender) || !robloxFriends ? { signedIn: false, user: null, friends: [], warning: 'Unavailable in private windows.' } : robloxFriends.getFriends({ force: !!force }));
+handle('modrinth:search', (e, opts) => privateShells.has(e.sender) || !modrinth ? { ok: false, mods: [], warning: 'Unavailable in private windows.' } : modrinth.search(opts || {}));
+handle('modrinth:download', (e, slug, version) => privateShells.has(e.sender) || !modrinth ? { ok: false, error: 'Unavailable' } : modrinth.getDownloadUrl(slug, version));
 handle('eagler:pick-file', async e => {
   if (privateShells.has(e.sender) || !eaglerLan) return null;
   const owner = dialogOwner(e);
@@ -2852,6 +2856,11 @@ if (!gotLock) {
     robloxFriends = createRobloxFriends({
       fetchFn: (url, init) => session.fromPartition(PART_MAIN).fetch(url, { ...init, credentials: 'include' }),
       canFetch: () => !proxyBlocked && !torPrivacy,
+      log
+    });
+    modrinth = createModrinthClient({
+      fetchFn: mainFetch,
+      canFetch: () => !proxyBlocked,
       log
     });
   }).catch(error => {

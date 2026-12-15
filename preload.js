@@ -48,6 +48,10 @@ contextBridge.exposeInMainWorld('emi', {
   roblox: {
     friends: force => inv('roblox:friends', !!force)
   },
+  modrinth: {
+    search: opts => inv('modrinth:search', opts || {}),
+    downloadUrl: (slug, version) => inv('modrinth:download', slug, version)
+  },
   openInDefaultBrowser: (id, url) => inv('page:open-in-default-browser', id, url),
   storeSet: (k, v) => ipcRenderer.send('store:set', k, v),
   win: (a, fade) => ipcRenderer.send('win', a, fade),

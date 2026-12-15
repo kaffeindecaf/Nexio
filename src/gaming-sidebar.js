@@ -7,7 +7,10 @@
 Object.assign(I, {
   gamepad: '<rect x="2" y="6" width="20" height="12" rx="4"/><path d="M6 12h4M8 10v4M15 11h.01M17 13h.01"/>',
   puzzle: '<path d="M19.4 13a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V20a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H4a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V4a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H20a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
-  roblox: '<rect x="4.5" y="4.5" width="15" height="15" rx="2" transform="rotate(14 12 12)"/><rect x="10.2" y="10.2" width="3.6" height="3.6" rx=".5" transform="rotate(14 12 12)"/>'
+  roblox: '<rect x="4.5" y="4.5" width="15" height="15" rx="2" transform="rotate(14 12 12)"/><rect x="10.2" y="10.2" width="3.6" height="3.6" rx=".5" transform="rotate(14 12 12)"/>',
+  lanHost: '<path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/>',
+  lanJoin: '<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/>',
+  terminal: '<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>'
 });
 
 const GAMING_SIDEBAR_PANEL = -5;
@@ -19,6 +22,9 @@ let nxEaglerState = null;
 let gamingSidebar = null;
 let nxGamingJoinBannerTimer = null;
 let nxGamingTab = 'eagler'; // 'eagler' | 'roblox'
+let nxGamingMode = 'none'; // 'none' | 'host' | 'join'
+let nxActiveInvite = '';
+let nxActiveHostMeta = null;
 
 const nxGamingDrafts = {
   worldName: '',
@@ -26,25 +32,51 @@ const nxGamingDrafts = {
   inviteInput: '',
   directPeerIp: '',
   modUrl: '',
+  modrinthQuery: '',
   serverName: '',
   serverAddr: '',
-  presetName: ''
+  presetName: '',
+  customUrl: '',
+  renderDistance: 8,
+  gamemode: 'survival',
+  difficulty: 'normal',
+  maxPlayers: 8,
+  worldType: 'default',
+  pvp: true,
+  allowCheats: false,
+  keepInventory: false,
+  seed: '',
+  motd: ''
 };
 
 const nxGamingDrawers = {
   network: false,
   mods: false,
+  modrinth: false,
   servers: false,
-  robloxOffline: false
+  robloxOffline: false,
+  hostAdvanced: false
 };
+
+const EAGLER_VERSION_META = {
+  '1.12.2': { title: '1.12.2', badge: 'Newest Stable' },
+  '1.8.8': { title: '1.8.8', badge: 'Best LAN/PvP' },
+  '1.21': { title: '1.21', badge: 'Experimental' },
+  '1.5.2': { title: '1.5.2', badge: 'Low-RAM' },
+  'custom': { title: 'Custom', badge: 'URL / .html' }
+};
+const EAGLER_VERSION_ORDER = ['1.12.2', '1.8.8', '1.21', '1.5.2', 'custom'];
 
 const nxEaglerProfilesState = {
   loaded: false,
   selectedVersion: '1.8.8',
+  customUrls: {},
   versions: {
-    '1.8.8': { id: '1.8.8', label: 'EaglercraftX 1.8.8 (Recommended)' },
-    '1.12.2': { id: '1.12.2', label: 'Eaglercraft 1.12.2 (Newer)' },
-    '1.5.2': { id: '1.5.2', label: 'Eaglercraft 1.5.2 (Classic)' }
+    '1.12.2': { id: '1.12.2', label: 'Eaglercraft 1.12.2 (Newest Stable)' },
+    '1.8.8': { id: '1.8.8', label: 'EaglercraftX 1.8.8 (Best LAN/PvP)' },
+    '1.21': { id: '1.21', label: 'Eaglercraft 1.21 (Experimental)' },
+    '1.5.2': { id: '1.5.2', label: 'Eaglercraft 1.5.2 (Low-RAM)' },
+    'custom': { id: 'custom', label: 'Custom Build (URL / .html)' }
   },
   servers: [],
   worlds: []
@@ -56,6 +88,15 @@ const nxEaglerModsState = {
   error: '',
   catalog: [],
   installed: []
+};
+
+const nxModrinthState = {
+  loading: false,
+  loaded: false,
+  version: '',
+  query: '',
+  warning: '',
+  mods: []
 };
 
 const nxRobloxState = {
@@ -414,7 +455,12 @@ async function nxFetchEaglerProfiles() {
     if (res && typeof res === 'object') {
       nxEaglerProfilesState.loaded = true;
       nxEaglerProfilesState.selectedVersion = res.selectedVersion || '1.8.8';
-      if (res.versions) nxEaglerProfilesState.versions = res.versions;
+      if (res.versions && typeof res.versions === 'object') {
+        nxEaglerProfilesState.versions = res.versions;
+      }
+      if (res.customUrls && typeof res.customUrls === 'object') {
+        nxEaglerProfilesState.customUrls = res.customUrls;
+      }
       nxEaglerProfilesState.servers = Array.isArray(res.servers) ? res.servers : [];
       nxEaglerProfilesState.worlds = Array.isArray(res.worlds) ? res.worlds : [];
     }
@@ -422,6 +468,139 @@ async function nxFetchEaglerProfiles() {
   if (gamingSidebar && gamingSidebar.isConnected && nxGamingTab === 'eagler') {
     nxRenderGamingSidebar(gamingSidebar);
   }
+}
+
+function nxGetVersionPills() {
+  const raw = nxEaglerProfilesState.versions || {};
+  const map = new Map();
+  Object.values(raw).forEach(v => {
+    if (v && v.id) map.set(String(v.id), v);
+  });
+  const list = [];
+  const seen = new Set();
+  for (const id of EAGLER_VERSION_ORDER) {
+    if (map.has(id) || id === 'custom') {
+      const v = map.get(id) || { id, label: EAGLER_VERSION_META[id]?.title || id };
+      const meta = EAGLER_VERSION_META[id] || {};
+      list.push({
+        id,
+        title: v.shortLabel || meta.title || id,
+        badge: v.badge || meta.badge || '',
+        label: v.label || meta.title || id
+      });
+      seen.add(id);
+    }
+  }
+  for (const [id, v] of map.entries()) {
+    if (seen.has(id)) continue;
+    list.push({
+      id,
+      title: v.shortLabel || id,
+      badge: v.badge || '',
+      label: v.label || id
+    });
+  }
+  return list;
+}
+
+function nxFormatVersionShort(verId) {
+  const id = String(verId || nxEaglerProfilesState.selectedVersion || '1.8.8');
+  return id === 'custom' ? 'Custom' : id;
+}
+
+function nxBuildSetupCommands(cfg = {}) {
+  const diff = cfg.difficulty || nxGamingDrafts.difficulty || 'normal';
+  const gm = cfg.gamemode || nxGamingDrafts.gamemode || 'survival';
+  const keepInv = cfg.keepInventory !== undefined ? !!cfg.keepInventory : !!nxGamingDrafts.keepInventory;
+  const pvp = cfg.pvp !== undefined ? !!cfg.pvp : !!nxGamingDrafts.pvp;
+  const cmds = [
+    `/difficulty ${diff}`,
+    `/defaultgamemode ${gm}`,
+    `/gamerule keepInventory ${keepInv ? 'true' : 'false'}`
+  ];
+  if (!pvp) cmds.push('/gamerule pvp false');
+  return cmds.join('\n');
+}
+
+function nxBuildHostSummary(st) {
+  const p = st?.presence || {};
+  const m = nxActiveHostMeta || {};
+  const ver = nxFormatVersionShort(p.version || m.version || nxEaglerProfilesState.selectedVersion);
+  const gmRaw = p.gamemode || m.gamemode || nxGamingDrafts.gamemode || 'survival';
+  const gm = gmRaw.charAt(0).toUpperCase() + gmRaw.slice(1);
+  const diffRaw = p.difficulty || m.difficulty || nxGamingDrafts.difficulty || 'normal';
+  const diff = diffRaw.charAt(0).toUpperCase() + diffRaw.slice(1);
+  const rd = Number(p.renderDistance || m.renderDistance || nxGamingDrafts.renderDistance || 8);
+  const parts = [ver, gm, diff, `${rd} chunks`];
+  if (m.keepInventory || p.keepInventory) parts.push('KeepInv');
+  if (m.pvp === false || p.pvp === false) parts.push('No PvP');
+  return parts.join(' · ');
+}
+
+async function nxSwitchEaglerVersion(verId, { silent = false } = {}) {
+  if (!verId) return false;
+  if (verId === 'custom' && (!nxEaglerProfilesState.versions || !nxEaglerProfilesState.versions.custom)) {
+    nxEaglerProfilesState.selectedVersion = 'custom';
+    if (!silent) toast('Selected Custom build — enter a URL or pick a .html file.');
+    if (gamingSidebar && gamingSidebar.isConnected && nxGamingTab === 'eagler') {
+      nxRenderGamingSidebar(gamingSidebar);
+    }
+    return true;
+  }
+  if (!api.eagler?.setVersion) {
+    nxEaglerProfilesState.selectedVersion = verId;
+    if (gamingSidebar && gamingSidebar.isConnected && nxGamingTab === 'eagler') {
+      nxRenderGamingSidebar(gamingSidebar);
+    }
+    return true;
+  }
+  try {
+    const res = await api.eagler.setVersion(verId);
+    if (res && typeof res === 'object') {
+      nxEaglerProfilesState.selectedVersion = res.selectedVersion || verId;
+      if (res.versions && typeof res.versions === 'object') nxEaglerProfilesState.versions = res.versions;
+      if (res.customUrls && typeof res.customUrls === 'object') nxEaglerProfilesState.customUrls = res.customUrls;
+      nxEaglerProfilesState.loaded = true;
+    } else {
+      nxEaglerProfilesState.selectedVersion = verId;
+    }
+    if (!silent) toast(`Switched to Eaglercraft ${nxFormatVersionShort(nxEaglerProfilesState.selectedVersion)}`, 'ok');
+    if (api.eagler?.status) {
+      const nextSt = await api.eagler.status().catch(() => null);
+      if (nextSt) nxApplyEaglerState(nextSt);
+      else if (gamingSidebar && gamingSidebar.isConnected) nxRenderGamingSidebar(gamingSidebar);
+    } else if (gamingSidebar && gamingSidebar.isConnected) {
+      nxRenderGamingSidebar(gamingSidebar);
+    }
+    return true;
+  } catch {
+    if (!silent) toast('Could not switch Eaglercraft version.', 'err');
+    return false;
+  }
+}
+
+async function nxFetchModrinthMods(force = false) {
+  if (!api.modrinth?.search) return;
+  const version = nxEaglerProfilesState.selectedVersion || '1.12.2';
+  const query = String(nxGamingDrafts.modrinthQuery || '').trim();
+  if (!force && nxModrinthState.loaded && nxModrinthState.version === version && nxModrinthState.query === query) return;
+  nxModrinthState.loading = true;
+  nxModrinthState.version = version;
+  nxModrinthState.query = query;
+  nxModrinthState.warning = '';
+  if (gamingSidebar && gamingSidebar.isConnected && nxGamingTab === 'eagler') nxRenderGamingSidebar(gamingSidebar);
+  try {
+    const res = await api.modrinth.search({ query, version, limit: 10 });
+    nxModrinthState.loading = false;
+    nxModrinthState.loaded = true;
+    nxModrinthState.mods = Array.isArray(res?.mods) ? res.mods : [];
+    nxModrinthState.warning = res?.warning || (!res?.ok ? 'Could not reach Modrinth.' : '');
+  } catch {
+    nxModrinthState.loading = false;
+    nxModrinthState.loaded = true;
+    nxModrinthState.warning = 'Could not reach Modrinth.';
+  }
+  if (gamingSidebar && gamingSidebar.isConnected && nxGamingTab === 'eagler') nxRenderGamingSidebar(gamingSidebar);
 }
 
 /* ------------------------------------------------------------ Roblox Friends state & polling */
@@ -651,7 +830,7 @@ function nxRenderTabBarHtml() {
   const inGame = nxRobloxState.signedIn ? (nxRobloxState.counts?.inGame || 0) : 0;
   return `<div class="gs-tabs" role="tablist" aria-label="Gaming hub tabs">
     <button type="button" class="gs-tab${nxGamingTab === 'eagler' ? ' on' : ''}" role="tab" aria-selected="${nxGamingTab === 'eagler'}" data-tab="eagler">
-      ${icon('gamepad')}<span>Eaglercraft 1.8.8</span>
+      ${icon('gamepad')}<span>Eaglercraft</span>
     </button>
     <button type="button" class="gs-tab${nxGamingTab === 'roblox' ? ' on' : ''}" role="tab" aria-selected="${nxGamingTab === 'roblox'}" data-tab="roblox">
       ${icon('roblox')}<span>Roblox Friends</span>
@@ -715,9 +894,17 @@ function nxRenderNetworkDrawerHtml(st) {
   return `<details class="gs-drawer" data-drawer="network"${nxGamingDrawers.network ? ' open' : ''}>
     <summary class="gs-drawer-sum">
       <span class="gs-drawer-title">${icon('globe')}<span>School Network &amp; Relays</span></span>
-      <span class="gs-drawer-meta">${esc(nxShortRelayHost(st.relayUrl || '')) || 'Auto'}</span>
+      <span class="gs-drawer-meta">${st.noAdminMode ? 'Port 443' : (esc(nxShortRelayHost(st.relayUrl || '')) || 'Auto')}</span>
     </summary>
     <div class="gs-drawer-body">
+      <label class="gs-noadmin-box">
+        <div class="gs-noadmin-top">
+          <input type="checkbox" class="gs-noadmin-chk"${st.noAdminMode ? ' checked' : ''}>
+          <strong>No-Admin School Mode (Port 443 only)</strong>
+        </div>
+        <small>Skips local UDP sockets so Windows 10 Firewall never asks for Administrator login. Uses Port 443 Relays &amp; Room Codes.</small>
+      </label>
+
       <div class="gs-sub-block">
         <div class="gs-sub-label">Relay Health</div>
         ${relayPillsHtml}
@@ -739,6 +926,205 @@ function nxRenderNetworkDrawerHtml(st) {
       </div>
     </div>
   </details>`;
+}
+
+function nxRenderHostModChipsHtml() {
+  const catalog = Array.isArray(nxEaglerModsState.catalog) ? nxEaglerModsState.catalog : [];
+  const installed = Array.isArray(nxEaglerModsState.installed) ? nxEaglerModsState.installed : [];
+  const installedByKey = new Map();
+  installed.forEach(m => {
+    if (!m) return;
+    if (m.id) installedByKey.set(String(m.id), m);
+    if (m.builtinId) installedByKey.set(String(m.builtinId), m);
+  });
+  const catalogIds = new Set(catalog.map(c => String(c?.id || '')));
+  const customInstalled = installed.filter(m => {
+    const id = String(m?.id || '');
+    const bid = String(m?.builtinId || '');
+    return !catalogIds.has(id) && !catalogIds.has(bid);
+  });
+
+  const chips = [];
+  catalog.forEach(c => {
+    const id = String(c.id || '');
+    const inst = installedByKey.get(id);
+    const name = c.name || inst?.name || id;
+    if (inst) {
+      const isOn = inst.enabled !== false;
+      chips.push(`<button type="button" class="gs-mod-chip${isOn ? ' on' : ''}" data-host-mod-id="${esc(inst.id)}" data-enabled="${isOn ? '1' : '0'}" title="${esc(c.description || name)}">${isOn ? '✓ ' : ''}${esc(name)}</button>`);
+    } else {
+      chips.push(`<button type="button" class="gs-mod-chip avail" data-host-builtin-id="${esc(id)}" title="Click to download ${esc(name)}">+ ${esc(name)}</button>`);
+    }
+  });
+  customInstalled.forEach(m => {
+    const isOn = m.enabled !== false;
+    const name = m.name || m.id || 'Custom Mod';
+    chips.push(`<button type="button" class="gs-mod-chip${isOn ? ' on' : ''}" data-host-mod-id="${esc(m.id)}" data-enabled="${isOn ? '1' : '0'}" title="${esc(m.description || name)}">${isOn ? '✓ ' : ''}${esc(name)}</button>`);
+  });
+
+  if (!chips.length) {
+    return `<p class="gs-muted">${nxEaglerModsState.loading ? 'Loading mods…' : 'No mods available yet.'}</p>`;
+  }
+  return `<div class="gs-mod-chips">${chips.join('')}</div>`;
+}
+
+function nxRenderHostPanelHtml(st, isHosting) {
+  if (isHosting) {
+    const code = st.presence?.joinCode || '';
+    const inviteStr = st.invite || nxActiveInvite || '';
+    const summary = nxBuildHostSummary(st);
+    return `<div class="gs-section gs-host-panel">
+      <div class="gs-sec-head">
+        <h4>Active Room Code</h4>
+        <span class="gs-pill active"><span class="gs-dot hosting" aria-hidden="true"></span>Hosting</span>
+      </div>
+      <div class="gs-card gs-room-card">
+        <div class="gs-hosting-badge">
+          <div class="gs-hosting-info">
+            <strong>${esc(st.presence?.worldName || 'Shared World')}</strong>
+            <small>${esc(summary)}</small>
+          </div>
+          ${code ? `<code class="gs-code gs-room-5">${esc(code)}</code>` : ''}
+        </div>
+        ${inviteStr ? `<div class="gs-room-invite-box">
+          <span class="gs-sub-label">Shareable Room Code</span>
+          <code class="gs-room-invite-str" title="${esc(inviteStr)}">${esc(inviteStr)}</code>
+        </div>` : ''}
+        <div class="gs-btn-row">
+          <button type="button" class="btn sm primary gs-copy-invite">${icon('copy')}Copy Invite Code</button>
+          <button type="button" class="btn sm gs-copy-cmds">${icon('terminal')}Copy Setup Commands</button>
+        </div>
+        <div class="gs-btn-row">
+          <button type="button" class="btn sm gs-copy-code">${icon('copy')}Copy 5-Letter Code</button>
+          <button type="button" class="btn sm danger gs-stop-host">Stop Hosting</button>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  const d = nxGamingDrafts;
+  const rd = Math.max(2, Math.min(16, Number(d.renderDistance) || 8));
+  const worlds = nxEaglerProfilesState.worlds || [];
+
+  return `<div class="gs-section gs-host-panel">
+    <div class="gs-sec-head">
+      <h4>Host &amp; Configure World</h4>
+      <button type="button" class="icon-btn gs-close-mode" aria-label="Close host panel" title="Close">${icon('x')}</button>
+    </div>
+    <div class="gs-card gs-host-card">
+      <div class="gs-form">
+        <input type="text" class="inp sm" data-field="worldName" value="${esc(d.worldName)}" placeholder="World name (e.g. Survival SMP)" aria-label="World name" maxlength="48">
+
+        <div class="gs-rd-block">
+          <div class="gs-rd-head">
+            <span class="gs-sub-label">Render Distance</span>
+            <strong class="gs-rd-val">${rd} chunks</strong>
+          </div>
+          <input type="range" class="gs-rd-slider" min="2" max="16" step="1" value="${rd}" aria-label="Render distance in chunks">
+          <div class="gs-rd-presets">
+            <button type="button" class="gs-chip-btn${rd === 6 ? ' on' : ''}" data-rd="6">School PC (6)</button>
+            <button type="button" class="gs-chip-btn${rd === 8 ? ' on' : ''}" data-rd="8">Balanced (8)</button>
+            <button type="button" class="gs-chip-btn${rd === 12 ? ' on' : ''}" data-rd="12">Far (12)</button>
+          </div>
+        </div>
+
+        <div class="gs-rules-grid">
+          <label class="gs-field-col">
+            <span class="gs-sub-label">Gamemode</span>
+            <select class="inp sm gs-host-gm" aria-label="Gamemode">
+              <option value="survival"${d.gamemode === 'survival' ? ' selected' : ''}>Survival</option>
+              <option value="creative"${d.gamemode === 'creative' ? ' selected' : ''}>Creative</option>
+              <option value="adventure"${d.gamemode === 'adventure' ? ' selected' : ''}>Adventure</option>
+              <option value="spectator"${d.gamemode === 'spectator' ? ' selected' : ''}>Spectator</option>
+            </select>
+          </label>
+          <label class="gs-field-col">
+            <span class="gs-sub-label">Difficulty</span>
+            <select class="inp sm gs-host-diff" aria-label="Difficulty">
+              <option value="peaceful"${d.difficulty === 'peaceful' ? ' selected' : ''}>Peaceful</option>
+              <option value="easy"${d.difficulty === 'easy' ? ' selected' : ''}>Easy</option>
+              <option value="normal"${d.difficulty === 'normal' ? ' selected' : ''}>Normal</option>
+              <option value="hard"${d.difficulty === 'hard' ? ' selected' : ''}>Hard</option>
+            </select>
+          </label>
+          <label class="gs-field-col">
+            <span class="gs-sub-label">Max Players</span>
+            <input type="number" class="inp sm gs-host-maxp" min="2" max="20" value="${Math.max(2, Math.min(20, Number(d.maxPlayers) || 8))}" aria-label="Max players">
+          </label>
+          <label class="gs-field-col">
+            <span class="gs-sub-label">World Type</span>
+            <select class="inp sm gs-host-wtype" aria-label="World Type">
+              <option value="default"${d.worldType === 'default' ? ' selected' : ''}>Default</option>
+              <option value="flat"${d.worldType === 'flat' ? ' selected' : ''}>Flat</option>
+              <option value="amplified"${d.worldType === 'amplified' ? ' selected' : ''}>Amplified</option>
+              <option value="largebiomes"${d.worldType === 'largebiomes' ? ' selected' : ''}>Large Biomes</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="gs-toggle-chips">
+          <label class="gs-rule-chip${d.pvp ? ' on' : ''}">
+            <input type="checkbox" class="gs-rule-chk" data-rule="pvp"${d.pvp ? ' checked' : ''}>
+            <span>PvP</span>
+          </label>
+          <label class="gs-rule-chip${d.allowCheats ? ' on' : ''}">
+            <input type="checkbox" class="gs-rule-chk" data-rule="allowCheats"${d.allowCheats ? ' checked' : ''}>
+            <span>Allow Cheats</span>
+          </label>
+          <label class="gs-rule-chip${d.keepInventory ? ' on' : ''}">
+            <input type="checkbox" class="gs-rule-chk" data-rule="keepInventory"${d.keepInventory ? ' checked' : ''}>
+            <span>Keep Inventory</span>
+          </label>
+        </div>
+
+        <details class="gs-adv-details" data-drawer="hostAdvanced"${nxGamingDrawers.hostAdvanced ? ' open' : ''}>
+          <summary class="gs-adv-sum">Optional Advanced (Seed, MOTD, Presets)</summary>
+          <div class="gs-adv-body">
+            <input type="text" class="inp sm gs-mono" data-field="seed" value="${esc(d.seed)}" placeholder="World seed (optional)" aria-label="World seed" maxlength="64">
+            <input type="text" class="inp sm" data-field="motd" value="${esc(d.motd)}" placeholder="Server MOTD (optional)" aria-label="Server MOTD" maxlength="80">
+            ${worlds.length ? `<div class="gs-inline-row">
+              <select class="inp sm gs-host-preset-sel" aria-label="Load saved preset">
+                <option value="">Load saved preset…</option>
+                ${worlds.map(w => `<option value="${esc(w.id)}">${esc(w.name)} (${esc(w.version || '1.8.8')})</option>`).join('')}
+              </select>
+            </div>` : ''}
+            <button type="button" class="btn sm wide gs-host-save-preset">Save as Preset</button>
+          </div>
+        </details>
+
+        <div class="gs-sub-block">
+          <div class="gs-sub-label">Server / World Mods</div>
+          ${nxRenderHostModChipsHtml()}
+        </div>
+
+        <div class="gs-sub-block gs-host-launch-block">
+          <div class="gs-sub-label">Open to LAN &amp; Share</div>
+          <p class="gs-muted">In Eaglercraft, press <b>Esc &rarr; Open to LAN</b> and paste the 5-letter code below.</p>
+          <input type="text" class="inp sm gs-mono" data-field="joinCode" value="${esc(d.joinCode)}" placeholder="5-letter code from Open to LAN" aria-label="LAN join code" maxlength="24">
+          <div class="gs-btn-row">
+            <button type="button" class="btn sm primary gs-share-world">${icon('lanHost')}Create &amp; Share Room Code</button>
+            <button type="button" class="btn sm gs-launch-host-btn">${icon('play')}Launch Game</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
+function nxRenderJoinPanelHtml() {
+  return `<div class="gs-section gs-join-panel">
+    <div class="gs-sec-head">
+      <h4>Join by Code</h4>
+      <button type="button" class="icon-btn gs-close-mode" aria-label="Close join panel" title="Close">${icon('x')}</button>
+    </div>
+    <div class="gs-card gs-form">
+      <p class="gs-muted">Paste a friend's <b>NEXIO-MC1:...</b> room code or 5-letter LAN code. Nexio auto-switches to their Minecraft version.</p>
+      <div class="gs-inline-row">
+        <input type="text" class="inp sm gs-mono" data-field="inviteInput" value="${esc(nxGamingDrafts.inviteInput)}" placeholder="NEXIO-MC1:... or 5-letter code" aria-label="Invite or join code">
+        <button type="button" class="btn sm primary gs-join-invite-btn">Join World</button>
+      </div>
+    </div>
+  </div>`;
 }
 
 function nxRenderModsDrawerHtml() {
@@ -775,7 +1161,10 @@ function nxRenderModsDrawerHtml() {
         const isOn = inst.enabled !== false;
         return `<div class="gs-mod-row">
           <div class="gs-mod-info">
-            <strong>${esc(c.name || inst.name || id)}</strong>
+            <div class="gs-mod-name-line">
+              <strong>${esc(c.name || inst.name || id)}</strong>
+              ${c.allVersions ? '<span class="gs-tag">All Versions</span>' : ''}
+            </div>
             ${c.description ? `<small>${esc(c.description)}</small>` : ''}
           </div>
           <div class="gs-mod-actions">
@@ -786,7 +1175,10 @@ function nxRenderModsDrawerHtml() {
       }
       return `<div class="gs-mod-row">
         <div class="gs-mod-info">
-          <strong>${esc(c.name || id)}</strong>
+          <div class="gs-mod-name-line">
+            <strong>${esc(c.name || id)}</strong>
+            ${c.allVersions ? '<span class="gs-tag">All Versions</span>' : ''}
+          </div>
           ${c.description ? `<small>${esc(c.description)}</small>` : ''}
         </div>
         <div class="gs-mod-actions">
@@ -833,6 +1225,56 @@ function nxRenderModsDrawerHtml() {
         </div>
         <button type="button" class="btn sm wide gs-mod-import-file">${icon('upload')}Import .js file…</button>
       </div>
+    </div>
+  </details>`;
+}
+
+function nxRenderModrinthDrawerHtml() {
+  const ms = nxModrinthState;
+  const ver = nxEaglerProfilesState.selectedVersion || '1.12.2';
+  const verLabel = ver === 'custom' ? 'All versions' : `MC ${ver}`;
+
+  let listHtml = '';
+  if (ms.loading) {
+    listHtml = `<p class="gs-muted" role="status">Searching Modrinth for ${esc(verLabel)}…</p>`;
+  } else if (ms.warning) {
+    listHtml = `<p class="gs-muted">${esc(ms.warning)}</p>`;
+  } else if (!ms.loaded) {
+    listHtml = `<p class="gs-muted">Click Search to browse Modrinth mods for ${esc(verLabel)}.</p>`;
+  } else if (!ms.mods.length) {
+    listHtml = `<p class="gs-muted">No Modrinth mods found for ${esc(verLabel)}.</p>`;
+  } else {
+    listHtml = `<div class="gs-mod-list">${ms.mods.map(m => {
+      const iconUrl = nxSafeHttpUrl(m.iconUrl);
+      return `<div class="gs-mod-row">
+        ${iconUrl ? `<img class="gs-mr-ico" src="${esc(iconUrl)}" alt="" width="28" height="28" style="border-radius:6px;object-fit:cover;flex-shrink:0">` : ''}
+        <div class="gs-mod-info">
+          <div class="gs-mod-name-line">
+            <strong>${esc(m.title)}</strong>
+            <span class="gs-tag">${esc(m.downloadsText || '')}</span>
+          </div>
+          <small>${esc(m.description || '')}</small>
+        </div>
+        <div class="gs-mod-actions">
+          <button type="button" class="btn sm primary gs-mr-dl" data-mr-slug="${esc(m.slug)}" title="Download .jar from Modrinth">${icon('download')}</button>
+          <button type="button" class="icon-btn gs-mr-open" data-mr-url="${esc(m.url)}" title="Open on Modrinth">${icon('globe')}</button>
+        </div>
+      </div>`;
+    }).join('')}</div>`;
+  }
+
+  return `<details class="gs-drawer" data-drawer="modrinth"${nxGamingDrawers.modrinth ? ' open' : ''}>
+    <summary class="gs-drawer-sum">
+      <span class="gs-drawer-title">${icon('search')}<span>Modrinth Mods</span></span>
+      <span class="gs-drawer-meta">${esc(verLabel)}</span>
+    </summary>
+    <div class="gs-drawer-body">
+      <div class="gs-inline-row">
+        <input type="search" class="inp sm" data-field="modrinthQuery" value="${esc(nxGamingDrafts.modrinthQuery)}" placeholder="Search Modrinth (${esc(verLabel)})…" aria-label="Search Modrinth mods">
+        <button type="button" class="btn sm primary gs-mr-search">Search</button>
+      </div>
+      <small class="gs-muted" style="display:block;margin:4px 0 6px">Modrinth .jar mods are for Minecraft / Eaglercraft Java servers. Browser-native JS mods (including SkyBlock Co-op Pack) are in Client Mods above.</small>
+      ${listHtml}
     </div>
   </details>`;
 }
@@ -1195,9 +1637,20 @@ function nxRenderGamingSidebar(panel, { resetScroll = false } = {}) {
   const relays = nxNormalizeRelayHealth(st);
   const directPeers = nxNormalizeDirectPeers(st);
   const isHosting = st.presence?.status === 'hosting';
-  const lanLabel = st.lanActive
-    ? `LAN active · ${peers.length} online`
-    : 'LAN paused (proxy active)';
+  const showHostPanel = isHosting || nxGamingMode === 'host';
+  const showJoinPanel = nxGamingMode === 'join';
+  const selVer = nxEaglerProfilesState.selectedVersion || '1.8.8';
+  const selVerShort = nxFormatVersionShort(selVer);
+  const versionPills = nxGetVersionPills();
+  const isCustomVer = selVer === 'custom';
+  const customUrlVal = nxGamingDrafts.customUrl || nxEaglerProfilesState.customUrls?.custom || st.localClientFile || (isCustomVer ? st.clientUrl : '') || '';
+  const localFileLabel = nxShortFileName(st.localClientFile);
+
+  const lanLabel = st.noAdminMode
+    ? 'School Mode (Port 443)'
+    : (st.lanActive ? `LAN active · ${peers.length} online` : 'LAN paused (proxy active)');
+  const lanPillCls = (st.lanActive || st.noAdminMode) ? 'active' : 'paused';
+  const lanDotCls = (st.lanActive || st.noAdminMode) ? 'online' : 'paused';
 
   const peersHtml = peers.length
     ? peers.map((p, idx) => {
@@ -1214,7 +1667,7 @@ function nxRenderGamingSidebar(panel, { resetScroll = false } = {}) {
             ${p.joinCode ? `<div class="gs-peer-meta"><span class="gs-code-pill">${esc(p.joinCode)}</span></div>` : ''}
           </div>`;
         }
-        const statusText = p.status === 'playing' ? 'Playing 1.8.8' : 'Online';
+        const statusText = p.status === 'playing' ? `Playing ${p.version || 'MC'}` : 'Online';
         return `<div class="gs-peer gs-peer-row">
           <span class="gs-dot ${p.status === 'playing' ? 'playing' : 'online'}" aria-hidden="true"></span>
           <span class="gs-peer-name">${esc(p.player || 'Player')}</span>
@@ -1223,54 +1676,61 @@ function nxRenderGamingSidebar(panel, { resetScroll = false } = {}) {
       }).join('')
     : `<div class="gs-empty">
         <p>No friends found on your LAN yet.</p>
-        <small>Open Nexio on another device on the same Wi-Fi to see friends and shared worlds here.</small>
+        <small>${st.noAdminMode ? 'No-Admin School Mode uses Room Codes & Port 443 Relays — share or paste a code above.' : 'Open Nexio on another device on the same Wi-Fi, or share a Room Code above.'}</small>
       </div>`;
 
-  const hostHtml = isHosting
-    ? `<div class="gs-hosting-active">
-        <div class="gs-hosting-badge">
-          <span class="gs-dot hosting" aria-hidden="true"></span>
-          <div class="gs-hosting-info">
-            <strong>${esc(st.presence?.worldName || 'Shared World')}</strong>
-            <small>Visible to friends on your LAN</small>
-          </div>
-          ${st.presence?.joinCode ? `<code class="gs-code">${esc(st.presence.joinCode)}</code>` : ''}
+  const versionGridHtml = `<div class="gs-ver-wrap">
+      <div class="gs-sub-label">Minecraft Version</div>
+      <div class="gs-ver-grid" role="radiogroup" aria-label="Minecraft version">
+        ${versionPills.map(v => {
+          const active = selVer === v.id;
+          return `<button type="button" class="gs-ver-pill${active ? ' on' : ''}" role="radio" aria-checked="${active}" data-ver-id="${esc(v.id)}" title="${esc(v.label)}">
+            <span class="gs-ver-num">${esc(v.title)}</span>
+            ${v.badge ? `<span class="gs-ver-sub">${esc(v.badge)}</span>` : ''}
+          </button>`;
+        }).join('')}
+      </div>
+      ${isCustomVer ? `<div class="gs-custom-build">
+        <div class="gs-inline-row">
+          <input type="url" class="inp sm gs-mono" data-field="customUrl" value="${esc(customUrlVal)}" placeholder="https://…/eaglercraft/ or custom build URL" aria-label="Custom Eaglercraft URL">
+          <button type="button" class="btn sm gs-custom-pick-html" title="Pick offline .html build">Pick .html</button>
         </div>
-        <div class="gs-btn-row">
-          <button type="button" class="btn sm primary gs-copy-invite">${icon('copy')}Copy Invite</button>
-          <button type="button" class="btn sm gs-copy-code">${icon('copy')}Copy Code</button>
-          <button type="button" class="btn sm danger gs-stop-host">Stop Sharing</button>
-        </div>
-      </div>`
-    : `<div class="gs-form">
-        <input type="text" class="inp sm" data-field="worldName" value="${esc(nxGamingDrafts.worldName)}" placeholder="My Survival World" aria-label="World name" maxlength="48">
-        <input type="text" class="inp sm gs-mono" data-field="joinCode" value="${esc(nxGamingDrafts.joinCode)}" placeholder="5-letter code from Open to LAN" aria-label="LAN join code" maxlength="24">
-        <button type="button" class="btn sm primary wide gs-share-world">Share World on LAN</button>
-      </div>`;
+        ${st.localClientFile ? `<small class="gs-cache-note">Using local file: <span class="gs-mono">${esc(localFileLabel)}</span></small>` : ''}
+      </div>` : ''}
+    </div>`;
 
   panel.innerHTML = `${tabsHtml}
   <div class="gs-scroll">
     ${nxRenderWarningsHtml(st)}
 
     <div class="gs-card gs-hero">
-      <div class="gs-status-row">
-        <span class="gs-pill ${st.lanActive ? 'active' : 'paused'}">
-          <span class="gs-dot ${st.lanActive ? 'online' : 'paused'}" aria-hidden="true"></span>
+      ${versionGridHtml}
+
+      <div class="gs-action-pair">
+        <button type="button" class="btn primary gs-mode-host-btn${showHostPanel ? ' active' : ''}" aria-expanded="${showHostPanel}">
+          ${icon('lanHost')}<span>${isHosting ? 'Hosting World' : 'Host to LAN'}</span>
+        </button>
+        <button type="button" class="btn gs-mode-join-btn${showJoinPanel ? ' active' : ''}" aria-expanded="${showJoinPanel}">
+          ${icon('lanJoin')}<span>Join with Code</span>
+        </button>
+      </div>
+
+      <button type="button" class="btn sm wide gs-play-btn">${icon('play')}Play Solo · Eaglercraft ${esc(selVerShort)}</button>
+
+      <div class="gs-hero-meta-row">
+        <label class="gs-name-row">
+          <span class="gs-name-lbl">Player</span>
+          <input type="text" class="inp sm gs-name-inp" data-field="playerName" value="${esc(st.playerName || '')}" placeholder="Player name" aria-label="Player name" maxlength="24">
+        </label>
+        <span class="gs-pill ${lanPillCls}">
+          <span class="gs-dot ${lanDotCls}" aria-hidden="true"></span>
           <span>${esc(lanLabel)}</span>
         </span>
       </div>
-      <label class="gs-name-row">
-        <span class="gs-name-lbl">Player</span>
-        <input type="text" class="inp sm gs-name-inp" data-field="playerName" value="${esc(st.playerName || '')}" placeholder="Player name" aria-label="Player name" maxlength="24">
-      </label>
-      <label class="gs-name-row">
-        <span class="gs-name-lbl">Version</span>
-        <select class="inp sm gs-version-sel" aria-label="Eaglercraft version">
-          ${Object.values(nxEaglerProfilesState.versions || {}).map(v => `<option value="${esc(v.id)}"${nxEaglerProfilesState.selectedVersion === v.id ? ' selected' : ''}>${esc(v.label)}</option>`).join('')}
-        </select>
-      </label>
-      <button type="button" class="btn primary wide gs-play-btn">${icon('play')}Play Eaglercraft ${esc(nxEaglerProfilesState.selectedVersion || '1.8.8')}</button>
     </div>
+
+    ${showHostPanel ? nxRenderHostPanelHtml(st, isHosting) : ''}
+    ${showJoinPanel ? nxRenderJoinPanelHtml() : ''}
 
     <div class="gs-section">
       <div class="gs-sec-head">
@@ -1280,25 +1740,9 @@ function nxRenderGamingSidebar(panel, { resetScroll = false } = {}) {
       <div class="gs-peer-list">${peersHtml}</div>
     </div>
 
-    <div class="gs-section">
-      <div class="gs-sec-head">
-        <h4>Host &amp; Invite Friends</h4>
-      </div>
-      <div class="gs-card">${hostHtml}</div>
-    </div>
-
-    <div class="gs-section">
-      <div class="gs-sec-head">
-        <h4>Join by Invite / Code</h4>
-      </div>
-      <div class="gs-card gs-join-row">
-        <input type="text" class="inp sm gs-mono" data-field="inviteInput" value="${esc(nxGamingDrafts.inviteInput)}" placeholder="NEXIO-MC1:... or 5-letter code" aria-label="Invite or join code">
-        <button type="button" class="btn sm primary gs-join-invite-btn">Join</button>
-      </div>
-    </div>
-
     ${nxRenderNetworkDrawerHtml(st)}
     ${nxRenderModsDrawerHtml()}
+    ${nxRenderModrinthDrawerHtml()}
     ${nxRenderServersDrawerHtml()}
   </div>
   <footer class="gs-footer">
@@ -1310,6 +1754,90 @@ function nxRenderGamingSidebar(panel, { resetScroll = false } = {}) {
   // Warnings Check & Auto-Fix button
   const diagBtn = $('.gs-diagnose-btn', panel);
   if (diagBtn) diagBtn.onclick = () => nxRunEaglerDiagnose(diagBtn);
+
+  // Wire Version Choice Menu pills
+  $$('.gs-ver-pill', panel).forEach(btn => {
+    btn.onclick = () => {
+      const id = btn.dataset.verId;
+      if (!id || id === nxEaglerProfilesState.selectedVersion) return;
+      nxSwitchEaglerVersion(id);
+    };
+  });
+
+  // Wire Custom build URL + Pick .html
+  const customUrlInp = $('[data-field="customUrl"]', panel);
+  if (customUrlInp) {
+    customUrlInp.addEventListener('input', () => { nxGamingDrafts.customUrl = customUrlInp.value; });
+    const saveCustomUrl = async () => {
+      const url = customUrlInp.value.trim();
+      if (!url) return;
+      try {
+        if (api.eagler?.setVersionUrl) {
+          const res = await api.eagler.setVersionUrl('custom', url).catch(() => null);
+          if (res?.customUrls) nxEaglerProfilesState.customUrls = res.customUrls;
+        }
+        const next = await api.eagler.configure({ clientUrl: url, localClientFile: '' });
+        nxApplyEaglerState(next);
+        toast('Custom Eaglercraft URL saved.', 'ok');
+      } catch {
+        toast('Could not save custom URL.', 'err');
+      }
+    };
+    customUrlInp.addEventListener('change', saveCustomUrl);
+    customUrlInp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); customUrlInp.blur(); } });
+  }
+  const customPickBtn = $('.gs-custom-pick-html', panel);
+  if (customPickBtn) {
+    customPickBtn.onclick = async () => {
+      if (!api.eagler?.pickClientFile) return toast('Local .html picker is unavailable.', 'err');
+      try {
+        const fileUrl = await api.eagler.pickClientFile();
+        if (!fileUrl) return;
+        nxGamingDrafts.customUrl = fileUrl;
+        if (api.eagler?.setVersionUrl) {
+          await api.eagler.setVersionUrl('custom', fileUrl).catch(() => null);
+        }
+        const next = await api.eagler.configure({ localClientFile: fileUrl });
+        nxApplyEaglerState(next);
+        toast('Custom .html build loaded!', 'ok');
+      } catch {
+        toast('Could not pick local .html file.', 'err');
+      }
+    };
+  }
+
+  // Wire 2-Button Host / Join System
+  const hostModeBtn = $('.gs-mode-host-btn', panel);
+  if (hostModeBtn) {
+    hostModeBtn.onclick = () => {
+      if (isHosting) {
+        nxGamingMode = 'host';
+        $('.gs-host-panel', panel)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        return;
+      }
+      nxGamingMode = nxGamingMode === 'host' ? 'none' : 'host';
+      nxRenderGamingSidebar(panel);
+      if (nxGamingMode === 'host') {
+        $('[data-field="worldName"]', panel)?.focus();
+      }
+    };
+  }
+  const joinModeBtn = $('.gs-mode-join-btn', panel);
+  if (joinModeBtn) {
+    joinModeBtn.onclick = () => {
+      nxGamingMode = nxGamingMode === 'join' ? 'none' : 'join';
+      nxRenderGamingSidebar(panel);
+      if (nxGamingMode === 'join') {
+        $('[data-field="inviteInput"]', panel)?.focus();
+      }
+    };
+  }
+  $$('.gs-close-mode', panel).forEach(btn => {
+    btn.onclick = () => {
+      nxGamingMode = 'none';
+      nxRenderGamingSidebar(panel);
+    };
+  });
 
   // Wire hero controls
   const nameInp = $('[data-field="playerName"]', panel);
@@ -1325,11 +1853,15 @@ function nxRenderGamingSidebar(panel, { resetScroll = false } = {}) {
 
   $('.gs-play-btn', panel).onclick = () => nxLaunchEaglercraft();
 
-  // Wire peer Join buttons
+  // Wire peer Join buttons (auto-switch version if host is on a different version)
   $$('.gs-peer-join', panel).forEach(btn => {
-    btn.onclick = () => {
+    btn.onclick = async () => {
       const p = peers[+btn.dataset.peerIdx];
       if (!p) return;
+      if (p.version && p.version !== nxEaglerProfilesState.selectedVersion) {
+        await nxSwitchEaglerVersion(p.version, { silent: true });
+        toast(`Switched to Eaglercraft ${nxFormatVersionShort(p.version)} to match host`, 'ok');
+      }
       nxLaunchEaglercraft({
         joinCode: p.joinCode,
         relayUrl: p.relayUrl,
@@ -1339,100 +1871,299 @@ function nxRenderGamingSidebar(panel, { resetScroll = false } = {}) {
     };
   });
 
-  // Wire Host & Invite controls
+  // Wire Host & Configure World / Active Room Code Card
   if (isHosting) {
     $('.gs-copy-invite', panel).onclick = async () => {
-      let inviteStr = st.invite;
+      let inviteStr = st.invite || nxActiveInvite;
       if (!inviteStr && api.eagler?.createInvite) {
         const res = await api.eagler.createInvite({
           worldName: st.presence?.worldName || 'Shared World',
           joinCode: st.presence?.joinCode || '',
-          relayUrl: st.presence?.relayUrl || st.relayUrl
+          relayUrl: st.presence?.relayUrl || st.relayUrl,
+          version: st.presence?.version || nxActiveHostMeta?.version || nxEaglerProfilesState.selectedVersion
         }).catch(() => null);
-        if (res?.ok && res.invite) inviteStr = res.invite;
+        if (res?.ok && res.invite) {
+          inviteStr = res.invite;
+          nxActiveInvite = res.invite;
+        }
       }
       if (!inviteStr) return toast('No invite available to copy.', 'err');
       const ok = await nxCopyText(inviteStr);
-      toast(ok ? 'Invite copied to clipboard!' : 'Could not copy invite.', ok ? 'ok' : 'err');
+      toast(ok ? 'Invite code copied to clipboard!' : 'Could not copy invite.', ok ? 'ok' : 'err');
     };
+    const copyCmdsBtn = $('.gs-copy-cmds', panel);
+    if (copyCmdsBtn) {
+      copyCmdsBtn.onclick = async () => {
+        const cmds = nxBuildSetupCommands(nxActiveHostMeta || st.presence || {});
+        const ok = await nxCopyText(cmds);
+        toast(ok ? 'Setup commands copied! Paste in Minecraft chat.' : 'Could not copy setup commands.', ok ? 'ok' : 'err');
+      };
+    }
     $('.gs-copy-code', panel).onclick = async () => {
       const code = st.presence?.joinCode;
       if (!code) return toast('No join code set.', 'err');
       const ok = await nxCopyText(code);
-      toast(ok ? `Join code ${code} copied!` : 'Could not copy join code.', ok ? 'ok' : 'err');
+      toast(ok ? `5-letter code ${code} copied!` : 'Could not copy join code.', ok ? 'ok' : 'err');
     };
     $('.gs-stop-host', panel).onclick = async () => {
       try {
+        nxActiveInvite = '';
+        nxActiveHostMeta = null;
         const next = await api.eagler.setPresence({ status: 'online' });
         nxApplyEaglerState(next);
-        toast('Stopped sharing world on LAN.');
+        toast('Stopped hosting world.');
       } catch {
-        toast('Could not stop sharing.', 'err');
+        toast('Could not stop hosting.', 'err');
       }
     };
-  } else {
+  } else if (showHostPanel) {
     const worldInp = $('[data-field="worldName"]', panel);
     const codeInp = $('[data-field="joinCode"]', panel);
-    worldInp.addEventListener('input', () => { nxGamingDrafts.worldName = worldInp.value; });
-    codeInp.addEventListener('input', () => { nxGamingDrafts.joinCode = codeInp.value; });
+    const seedInp = $('[data-field="seed"]', panel);
+    const motdInp = $('[data-field="motd"]', panel);
+    if (worldInp) worldInp.addEventListener('input', () => { nxGamingDrafts.worldName = worldInp.value; });
+    if (codeInp) codeInp.addEventListener('input', () => { nxGamingDrafts.joinCode = codeInp.value; });
+    if (seedInp) seedInp.addEventListener('input', () => { nxGamingDrafts.seed = seedInp.value; });
+    if (motdInp) motdInp.addEventListener('input', () => { nxGamingDrafts.motd = motdInp.value; });
+
+    // Render Distance slider & preset chips
+    const rdSlider = $('.gs-rd-slider', panel);
+    const rdValEl = $('.gs-rd-val', panel);
+    const rdChips = $$('.gs-rd-presets .gs-chip-btn', panel);
+    const applyRd = val => {
+      const n = Math.max(2, Math.min(16, Math.round(Number(val) || 8)));
+      nxGamingDrafts.renderDistance = n;
+      if (rdSlider) rdSlider.value = String(n);
+      if (rdValEl) rdValEl.textContent = `${n} chunks`;
+      rdChips.forEach(c => c.classList.toggle('on', Number(c.dataset.rd) === n));
+    };
+    if (rdSlider) rdSlider.addEventListener('input', () => applyRd(rdSlider.value));
+    rdChips.forEach(chip => { chip.onclick = () => applyRd(chip.dataset.rd); });
+
+    // Core Rules Grid
+    const gmSel = $('.gs-host-gm', panel);
+    const diffSel = $('.gs-host-diff', panel);
+    const maxpInp = $('.gs-host-maxp', panel);
+    const wtypeSel = $('.gs-host-wtype', panel);
+    if (gmSel) gmSel.addEventListener('change', () => { nxGamingDrafts.gamemode = gmSel.value; });
+    if (diffSel) diffSel.addEventListener('change', () => { nxGamingDrafts.difficulty = diffSel.value; });
+    if (maxpInp) maxpInp.addEventListener('input', () => {
+      const n = Math.max(2, Math.min(20, Math.round(Number(maxpInp.value) || 8)));
+      nxGamingDrafts.maxPlayers = n;
+    });
+    if (wtypeSel) wtypeSel.addEventListener('change', () => { nxGamingDrafts.worldType = wtypeSel.value; });
+
+    // Rule Toggles Row
+    $$('.gs-rule-chk', panel).forEach(chk => {
+      chk.addEventListener('change', () => {
+        const key = chk.dataset.rule;
+        if (!key) return;
+        nxGamingDrafts[key] = chk.checked;
+        chk.closest('.gs-rule-chip')?.classList.toggle('on', chk.checked);
+      });
+    });
+
+    // Optional Advanced: Load preset dropdown & Save as Preset
+    const presetSel = $('.gs-host-preset-sel', panel);
+    if (presetSel) {
+      presetSel.addEventListener('change', async () => {
+        const w = (nxEaglerProfilesState.worlds || []).find(x => x.id === presetSel.value);
+        if (!w) return;
+        nxGamingDrafts.worldName = w.name || '';
+        if (w.lastJoinCode) nxGamingDrafts.joinCode = w.lastJoinCode;
+        if (w.gamemode) nxGamingDrafts.gamemode = w.gamemode;
+        if (w.difficulty) nxGamingDrafts.difficulty = w.difficulty;
+        if (w.maxPlayers) nxGamingDrafts.maxPlayers = w.maxPlayers;
+        if (w.renderDistance) nxGamingDrafts.renderDistance = w.renderDistance;
+        if (w.worldType) nxGamingDrafts.worldType = w.worldType;
+        if (typeof w.pvp === 'boolean') nxGamingDrafts.pvp = w.pvp;
+        if (typeof w.allowCheats === 'boolean') nxGamingDrafts.allowCheats = w.allowCheats;
+        if (typeof w.keepInventory === 'boolean') nxGamingDrafts.keepInventory = w.keepInventory;
+        if (typeof w.seed === 'string') nxGamingDrafts.seed = w.seed;
+        if (typeof w.motd === 'string') nxGamingDrafts.motd = w.motd;
+        if (w.version && w.version !== nxEaglerProfilesState.selectedVersion) {
+          await nxSwitchEaglerVersion(w.version, { silent: true });
+        }
+        toast(`Loaded preset "${w.name}"`, 'ok');
+        if (gamingSidebar && gamingSidebar.isConnected) nxRenderGamingSidebar(gamingSidebar);
+      });
+    }
+    const savePresetBtn = $('.gs-host-save-preset', panel);
+    if (savePresetBtn) {
+      savePresetBtn.onclick = async () => {
+        const name = (worldInp?.value || nxGamingDrafts.worldName || '').trim();
+        if (!name) {
+          worldInp?.focus();
+          return toast('Enter a world name first to save as a preset.', 'err');
+        }
+        const res = await api.eagler?.saveWorld({
+          name,
+          version: nxEaglerProfilesState.selectedVersion,
+          gamemode: nxGamingDrafts.gamemode,
+          difficulty: nxGamingDrafts.difficulty,
+          maxPlayers: nxGamingDrafts.maxPlayers,
+          renderDistance: nxGamingDrafts.renderDistance,
+          worldType: nxGamingDrafts.worldType,
+          pvp: nxGamingDrafts.pvp,
+          allowCheats: nxGamingDrafts.allowCheats,
+          keepInventory: nxGamingDrafts.keepInventory,
+          seed: nxGamingDrafts.seed,
+          motd: nxGamingDrafts.motd,
+          relayUrl: st.relayUrl || ''
+        }).catch(() => ({ error: 'Could not save preset.' }));
+        if (!res?.ok) return toast(res?.error || 'Could not save world preset.', 'err');
+        if (res.state) nxEaglerProfilesState.worlds = res.state.worlds || [];
+        toast(`Saved preset "${name}"`, 'ok');
+        if (gamingSidebar && gamingSidebar.isConnected) nxRenderGamingSidebar(gamingSidebar);
+      };
+    }
+
+    // Inline Server / World Mod chips
+    $$('.gs-mod-chip[data-host-builtin-id]', panel).forEach(chip => {
+      chip.onclick = async () => {
+        const id = chip.dataset.hostBuiltinId;
+        if (!id || !api.eagler?.modsInstallBuiltin) return;
+        chip.disabled = true;
+        try {
+          const res = await api.eagler.modsInstallBuiltin(id);
+          if (res?.ok === false) {
+            toast(res.error || 'Could not download mod.', 'err');
+            chip.disabled = false;
+            return;
+          }
+          if (!nxApplyModsResult(res)) await nxFetchEaglerMods(true);
+          else if (gamingSidebar && gamingSidebar.isConnected) nxRenderGamingSidebar(gamingSidebar);
+          toast('Mod installed & enabled!', 'ok');
+        } catch {
+          toast('Could not download mod.', 'err');
+          chip.disabled = false;
+        }
+      };
+    });
+    $$('.gs-mod-chip[data-host-mod-id]', panel).forEach(chip => {
+      chip.onclick = async () => {
+        const id = chip.dataset.hostModId;
+        const nextEnabled = chip.dataset.enabled !== '1';
+        if (!id || !api.eagler?.modsToggle) return;
+        chip.disabled = true;
+        try {
+          const res = await api.eagler.modsToggle(id, nextEnabled);
+          if (res?.ok === false) {
+            toast(res.error || 'Could not update mod.', 'err');
+            chip.disabled = false;
+            return;
+          }
+          if (!nxApplyModsResult(res)) await nxFetchEaglerMods(true);
+          else if (gamingSidebar && gamingSidebar.isConnected) nxRenderGamingSidebar(gamingSidebar);
+        } catch {
+          toast('Could not toggle mod.', 'err');
+          chip.disabled = false;
+        }
+      };
+    });
+
+    const launchHostBtn = $('.gs-launch-host-btn', panel);
+    if (launchHostBtn) {
+      launchHostBtn.onclick = () => {
+        nxLaunchEaglercraft();
+        toast('In Eaglercraft, press Esc → Open to LAN, then paste the 5-letter code here.');
+      };
+    }
 
     const shareWorld = async () => {
-      const worldName = worldInp.value.trim() || 'My Survival World';
-      const joinCode = codeInp.value.trim();
+      const worldName = (worldInp?.value || '').trim() || 'My Survival World';
+      const joinCode = (codeInp?.value || '').trim();
       if (!joinCode) {
-        codeInp.focus();
-        return toast('Enter the 5-letter join code from Open to LAN.', 'err');
+        codeInp?.focus();
+        return toast('Open Eaglercraft → Pause → Open to LAN, then enter the 5-letter code.', 'err');
       }
+      const hostMeta = {
+        worldName,
+        joinCode,
+        relayUrl: st.relayUrl,
+        version: nxEaglerProfilesState.selectedVersion,
+        gamemode: nxGamingDrafts.gamemode,
+        difficulty: nxGamingDrafts.difficulty,
+        maxPlayers: nxGamingDrafts.maxPlayers,
+        renderDistance: nxGamingDrafts.renderDistance,
+        worldType: nxGamingDrafts.worldType,
+        pvp: nxGamingDrafts.pvp,
+        allowCheats: nxGamingDrafts.allowCheats,
+        keepInventory: nxGamingDrafts.keepInventory,
+        seed: nxGamingDrafts.seed,
+        motd: nxGamingDrafts.motd
+      };
       try {
-        await api.eagler.createInvite({ worldName, joinCode, relayUrl: st.relayUrl }).catch(() => null);
+        const invRes = await api.eagler.createInvite(hostMeta).catch(() => null);
+        if (invRes?.ok && invRes.invite) nxActiveInvite = invRes.invite;
+        nxActiveHostMeta = hostMeta;
         const next = await api.eagler.setPresence({
           status: 'hosting',
-          worldName,
-          joinCode,
-          relayUrl: st.relayUrl
+          ...hostMeta
         });
-        nxGamingDrafts.worldName = '';
         nxGamingDrafts.joinCode = '';
         nxApplyEaglerState(next);
-        toast(`Sharing "${worldName}" on LAN!`, 'ok');
+        toast(`Hosting "${worldName}"! Share your Room Code with friends.`, 'ok');
       } catch {
         toast('Could not share world on LAN.', 'err');
       }
     };
-    $('.gs-share-world', panel).onclick = shareWorld;
-    codeInp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); shareWorld(); } });
+    const shareBtn = $('.gs-share-world', panel);
+    if (shareBtn) shareBtn.onclick = shareWorld;
+    if (codeInp) codeInp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); shareWorld(); } });
   }
 
-  // Wire Join by Invite / Code
+  // Wire Smart Join by Invite / Code
   const inviteInp = $('[data-field="inviteInput"]', panel);
-  inviteInp.addEventListener('input', () => { nxGamingDrafts.inviteInput = inviteInp.value; });
-  const joinByInvite = async () => {
-    const raw = inviteInp.value.trim();
-    if (!raw) {
-      inviteInp.focus();
-      return toast('Paste an invite or 5-letter join code.', 'err');
-    }
-    try {
-      const parsed = await api.eagler.parseInvite(raw);
-      if (!parsed || parsed.error || !parsed.ok) {
-        return toast(parsed?.error || 'Invalid invite or join code.', 'err');
+  if (inviteInp) {
+    inviteInp.addEventListener('input', () => { nxGamingDrafts.inviteInput = inviteInp.value; });
+    const joinByInvite = async () => {
+      const raw = inviteInp.value.trim();
+      if (!raw) {
+        inviteInp.focus();
+        return toast('Paste a NEXIO-MC1:... room code or 5-letter join code.', 'err');
       }
-      nxGamingDrafts.inviteInput = '';
-      inviteInp.value = '';
-      nxLaunchEaglercraft({
-        joinCode: parsed.joinCode,
-        relayUrl: parsed.relayUrl,
-        worldName: parsed.worldName,
-        hostName: parsed.hostName
-      });
-    } catch {
-      toast('Could not parse invite.', 'err');
-    }
-  };
-  $('.gs-join-invite-btn', panel).onclick = joinByInvite;
-  inviteInp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); joinByInvite(); } });
+      try {
+        const parsed = await api.eagler.parseInvite(raw);
+        if (!parsed || parsed.error || !parsed.ok) {
+          return toast(parsed?.error || 'Invalid invite or join code.', 'err');
+        }
+        if (parsed.version && parsed.version !== nxEaglerProfilesState.selectedVersion) {
+          await nxSwitchEaglerVersion(parsed.version, { silent: true });
+          toast(`Auto-switched to Eaglercraft ${nxFormatVersionShort(parsed.version)}`, 'ok');
+        }
+        nxGamingDrafts.inviteInput = '';
+        inviteInp.value = '';
+        nxLaunchEaglercraft({
+          joinCode: parsed.joinCode,
+          relayUrl: parsed.relayUrl,
+          worldName: parsed.worldName,
+          hostName: parsed.hostName
+        });
+      } catch {
+        toast('Could not parse invite.', 'err');
+      }
+    };
+    const joinBtn = $('.gs-join-invite-btn', panel);
+    if (joinBtn) joinBtn.onclick = joinByInvite;
+    inviteInp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); joinByInvite(); } });
+  }
 
   // Wire School-Network & Relays drawer
+  const noAdminChk = $('.gs-noadmin-chk', panel);
+  if (noAdminChk) {
+    noAdminChk.addEventListener('change', async () => {
+      const checked = noAdminChk.checked;
+      try {
+        const next = await api.eagler.configure({ noAdminMode: checked });
+        nxApplyEaglerState(next);
+        toast(checked ? 'No-Admin School Mode enabled (Port 443 only).' : 'Standard LAN discovery enabled.', 'ok');
+      } catch {
+        noAdminChk.checked = !checked;
+        toast('Could not update School Mode.', 'err');
+      }
+    });
+  }
   $$('.gs-relay-pill', panel).forEach(btn => {
     btn.onclick = async () => {
       const entry = relays[+btn.dataset.relayIdx];
@@ -1623,25 +2354,45 @@ function nxRenderGamingSidebar(panel, { resetScroll = false } = {}) {
     };
   }
 
-  // Wire Version Selector
-  const verSel = $('.gs-version-sel', panel);
-  if (verSel) {
-    verSel.addEventListener('change', async () => {
-      if (!api.eagler?.setVersion) return;
-      try {
-        const res = await api.eagler.setVersion(verSel.value);
-        if (res && typeof res === 'object') {
-          nxEaglerProfilesState.selectedVersion = res.selectedVersion || verSel.value;
-          nxEaglerProfilesState.loaded = true;
-          toast(`Switched to Eaglercraft ${nxEaglerProfilesState.selectedVersion}`, 'ok');
-          if (api.eagler?.status) api.eagler.status().then(nxApplyEaglerState).catch(() => {});
-          else if (gamingSidebar && gamingSidebar.isConnected) nxRenderGamingSidebar(gamingSidebar);
-        }
-      } catch {
-        toast('Could not switch Eaglercraft version.', 'err');
+  // Wire Modrinth Mods drawer
+  const mrDrawer = $('details[data-drawer="modrinth"]', panel);
+  if (mrDrawer) {
+    mrDrawer.addEventListener('toggle', () => {
+      if (mrDrawer.open && (!nxModrinthState.loaded || nxModrinthState.version !== (nxEaglerProfilesState.selectedVersion || '1.12.2'))) {
+        nxFetchModrinthMods(false);
       }
     });
   }
+  const mrInp = $('[data-field="modrinthQuery"]', panel);
+  if (mrInp) {
+    mrInp.addEventListener('input', () => { nxGamingDrafts.modrinthQuery = mrInp.value; });
+    mrInp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); nxFetchModrinthMods(true); } });
+  }
+  const mrSearchBtn = $('.gs-mr-search', panel);
+  if (mrSearchBtn) mrSearchBtn.onclick = () => nxFetchModrinthMods(true);
+  $$('.gs-mr-open', panel).forEach(btn => {
+    btn.onclick = () => {
+      const u = nxSafeHttpUrl(btn.dataset.mrUrl);
+      if (u) createTab(u, { afterActive: true });
+    };
+  });
+  $$('.gs-mr-dl', panel).forEach(btn => {
+    btn.onclick = async () => {
+      const slug = btn.dataset.mrSlug;
+      if (!slug || !api.modrinth?.downloadUrl) return;
+      btn.disabled = true;
+      try {
+        const res = await api.modrinth.downloadUrl(slug, nxEaglerProfilesState.selectedVersion || '1.12.2');
+        if (!res?.ok || !res.downloadUrl) return toast(res?.error || 'No downloadable file found for this version.', 'err');
+        createTab(res.downloadUrl, { background: true });
+        toast(`Downloading ${res.fileName || slug}…`, 'ok');
+      } catch {
+        toast('Could not fetch Modrinth download link.', 'err');
+      } finally {
+        if (btn.isConnected) btn.disabled = false;
+      }
+    };
+  });
 
   // Wire Servers & Worlds drawer
   const srvNameInp = $('[data-field="serverName"]', panel);
@@ -1713,13 +2464,23 @@ function nxRenderGamingSidebar(panel, { resetScroll = false } = {}) {
     btn.onclick = async () => {
       const w = (nxEaglerProfilesState.worlds || []).find(x => x.id === btn.dataset.worldId);
       if (!w) return;
-      nxGamingDrafts.worldName = w.name;
+      nxGamingDrafts.worldName = w.name || '';
       if (w.lastJoinCode) nxGamingDrafts.joinCode = w.lastJoinCode;
-      if (w.version && w.version !== nxEaglerProfilesState.selectedVersion && api.eagler?.setVersion) {
-        await api.eagler.setVersion(w.version).catch(() => {});
-        nxEaglerProfilesState.selectedVersion = w.version;
+      if (w.gamemode) nxGamingDrafts.gamemode = w.gamemode;
+      if (w.difficulty) nxGamingDrafts.difficulty = w.difficulty;
+      if (w.maxPlayers) nxGamingDrafts.maxPlayers = w.maxPlayers;
+      if (w.renderDistance) nxGamingDrafts.renderDistance = w.renderDistance;
+      if (w.worldType) nxGamingDrafts.worldType = w.worldType;
+      if (typeof w.pvp === 'boolean') nxGamingDrafts.pvp = w.pvp;
+      if (typeof w.allowCheats === 'boolean') nxGamingDrafts.allowCheats = w.allowCheats;
+      if (typeof w.keepInventory === 'boolean') nxGamingDrafts.keepInventory = w.keepInventory;
+      if (typeof w.seed === 'string') nxGamingDrafts.seed = w.seed;
+      if (typeof w.motd === 'string') nxGamingDrafts.motd = w.motd;
+      nxGamingMode = 'host';
+      if (w.version && w.version !== nxEaglerProfilesState.selectedVersion) {
+        await nxSwitchEaglerVersion(w.version, { silent: true });
       }
-      toast(`Loaded "${w.name}" (${w.gamemode}, ${w.difficulty}) into Host form`, 'ok');
+      toast(`Loaded "${w.name}" (${w.gamemode || 'survival'}, ${w.difficulty || 'normal'}) into Host form`, 'ok');
       if (gamingSidebar && gamingSidebar.isConnected) nxRenderGamingSidebar(gamingSidebar);
     };
   });
@@ -1838,8 +2599,21 @@ function nxBetaAddonInnerHtml(st) {
 
     <div class="opt">
       <div class="ol">
+        <b>No-Admin School Mode (Port 443 only)</b>
+        <small>Skips local UDP sockets so Windows 10 Firewall never asks for Administrator login. Uses Port 443 Relays &amp; Room Codes.</small>
+      </div>
+      <div class="oc">
+        <label class="beta-noadmin-toggle">
+          <input type="checkbox" class="beta-noadmin-chk"${st.noAdminMode ? ' checked' : ''}>
+          <span>${st.noAdminMode ? 'Enabled' : 'Disabled'}</span>
+        </label>
+      </div>
+    </div>
+
+    <div class="opt">
+      <div class="ol">
         <b>School Network &amp; Offline Cache</b>
-        <small>Test relays for firewall blocks and cache Eaglercraft 1.8.8 HTML for offline play.</small>
+        <small>Test relays for firewall blocks and cache Eaglercraft HTML for offline play.</small>
       </div>
       <div class="oc beta-net-ctl">
         <button type="button" class="btn sm beta-diagnose-btn">${icon('shieldcheck')}Run Network Check</button>
@@ -1985,6 +2759,21 @@ function nxBindBetaSettings(el) {
     };
     relayCustom.addEventListener('change', saveCustomRelay);
     relayCustom.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); relayCustom.blur(); } });
+  }
+
+  const noAdminBeta = $('.beta-noadmin-chk', sec);
+  if (noAdminBeta) {
+    noAdminBeta.addEventListener('change', async () => {
+      const checked = noAdminBeta.checked;
+      try {
+        const next = await api.eagler.configure({ noAdminMode: checked });
+        nxApplyEaglerState(next);
+        toast(checked ? 'No-Admin School Mode enabled (Port 443 only).' : 'Standard LAN discovery enabled.', 'ok');
+      } catch {
+        noAdminBeta.checked = !checked;
+        toast('Could not update School Mode.', 'err');
+      }
+    });
   }
 
   const diagBtn = $('.beta-diagnose-btn', sec);

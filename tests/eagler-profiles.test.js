@@ -10,7 +10,8 @@ const {
   createEaglerProfiles,
   EAGLER_VERSIONS,
   validateServerAddress,
-  sanitizeWorldPreset
+  sanitizeWorldPreset,
+  buildWorldCommands
 } = require('../lib/eagler-profiles');
 
 function makeTempDir(t) {
@@ -20,24 +21,43 @@ function makeTempDir(t) {
 }
 
 test('exposes expected EAGLER_VERSIONS catalog', () => {
-  assert.deepEqual(Object.keys(EAGLER_VERSIONS), ['1.8.8', '1.12.2', '1.5.2']);
-  assert.equal(EAGLER_VERSIONS['1.8.8'].supportsLan, true);
-  assert.equal(EAGLER_VERSIONS['1.8.8'].supportsMods, true);
+  assert.deepEqual(Object.keys(EAGLER_VERSIONS), ['1.12.2', '1.8.8', '1.21', '1.5.2', 'custom']);
+  assert.equal(EAGLER_VERSIONS['1.12.2'].shortLabel, '1.12.2');
+  assert.equal(EAGLER_VERSIONS['1.12.2'].badge, 'Newest Stable');
+  assert.equal(EAGLER_VERSIONS['1.12.2'].defaultUrl, 'https://eaglercraft.com/mc/1.12.2-wasm/');
+  assert.equal(EAGLER_VERSIONS['1.12.2'].supportsLan, true);
   assert.equal(EAGLER_VERSIONS['1.12.2'].supportsMods, true);
+  assert.equal(EAGLER_VERSIONS['1.8.8'].badge, 'Best LAN / PvP');
+  assert.equal(EAGLER_VERSIONS['1.8.8'].mirrors.length, 3);
+  assert.equal(EAGLER_VERSIONS['1.21'].badge, 'Experimental');
+  assert.equal(EAGLER_VERSIONS['1.21'].defaultUrl, 'https://eaglercraft.dev/');
+  assert.equal(EAGLER_VERSIONS['1.21'].supportsMods, false);
+  assert.equal(EAGLER_VERSIONS['1.5.2'].badge, 'Low-RAM');
   assert.equal(EAGLER_VERSIONS['1.5.2'].supportsMods, false);
-  assert.equal(EAGLER_VERSIONS['1.8.8'].mirrors.length, 2);
+  assert.equal(EAGLER_VERSIONS['custom'].badge, 'Any / Local');
+  assert.equal(EAGLER_VERSIONS['custom'].defaultUrl, '');
+  assert.equal(EAGLER_VERSIONS['custom'].supportsMods, true);
 });
 
 test('switches versions and ignores invalid or prototype version IDs', (t) => {
   const dir = makeTempDir(t);
   const profiles = createEaglerProfiles({ dir });
 
-  assert.equal(profiles.getState().selectedVersion, '1.8.8');
-  assert.equal(profiles.getState().activeVersionInfo.id, '1.8.8');
+  assert.equal(profiles.getState().selectedVersion, '1.12.2');
+  assert.equal(profiles.getState().activeVersionInfo.id, '1.12.2');
 
-  let st = profiles.setVersion('1.12.2');
-  assert.equal(st.selectedVersion, '1.12.2');
-  assert.equal(st.activeVersionInfo.defaultUrl, 'https://eaglercraft.com/mc/1.12.2/');
+  let st = profiles.setVersion('1.8.8');
+  assert.equal(st.selectedVersion, '1.8.8');
+  assert.equal(st.activeVersionInfo.defaultUrl, 'https://eaglercraft.com/mc/1.8.8-wasm/');
+
+  st = profiles.setVersion('1.21');
+  assert.equal(st.selectedVersion, '1.21');
+  assert.equal(st.activeVersionInfo.defaultUrl, 'https://eaglercraft.dev/');
+  assert.equal(st.activeVersionInfo.supportsMods, false);
+
+  st = profiles.setVersion('custom');
+  assert.equal(st.selectedVersion, 'custom');
+  assert.equal(st.activeVersionInfo.defaultUrl, '');
 
   st = profiles.setVersion('1.5.2');
   assert.equal(st.selectedVersion, '1.5.2');
@@ -49,42 +69,42 @@ test('switches versions and ignores invalid or prototype version IDs', (t) => {
   st = profiles.setVersion('constructor');
   assert.equal(st.selectedVersion, '1.5.2');
 
-  st = profiles.setVersion('1.8.8');
-  assert.equal(st.selectedVersion, '1.8.8');
+  st = profiles.setVersion('1.12.2');
+  assert.equal(st.selectedVersion, '1.12.2');
 });
 
 test('setVersionUrl validates https and file html URLs and clears overrides', (t) => {
   const dir = makeTempDir(t);
   const profiles = createEaglerProfiles({ dir });
 
-  let st = profiles.setVersionUrl('1.8.8', 'https://eaglercraft.q13x.com/');
-  assert.equal(st.customUrls['1.8.8'], 'https://eaglercraft.q13x.com/');
+  let st = profiles.setVersionUrl('1.12.2', 'https://eaglercraft.q13x.com/');
+  assert.equal(st.customUrls['1.12.2'], 'https://eaglercraft.q13x.com/');
   assert.equal(st.activeVersionInfo.effectiveUrl, 'https://eaglercraft.q13x.com/');
 
-  st = profiles.setVersionUrl('1.12.2', 'file:///home/user/eagler-1.12.2.html');
-  assert.equal(st.customUrls['1.12.2'], 'file:///home/user/eagler-1.12.2.html');
+  st = profiles.setVersionUrl('custom', 'file:///home/user/eagler-custom.html');
+  assert.equal(st.customUrls['custom'], 'file:///home/user/eagler-custom.html');
 
   // Invalid URLs should be ignored without altering existing override
-  st = profiles.setVersionUrl('1.8.8', 'javascript:alert(1)');
-  assert.equal(st.customUrls['1.8.8'], 'https://eaglercraft.q13x.com/');
+  st = profiles.setVersionUrl('1.12.2', 'javascript:alert(1)');
+  assert.equal(st.customUrls['1.12.2'], 'https://eaglercraft.q13x.com/');
 
-  st = profiles.setVersionUrl('1.8.8', 'http://insecure.example.com/');
-  assert.equal(st.customUrls['1.8.8'], 'https://eaglercraft.q13x.com/');
+  st = profiles.setVersionUrl('1.12.2', 'http://insecure.example.com/');
+  assert.equal(st.customUrls['1.12.2'], 'https://eaglercraft.q13x.com/');
 
-  st = profiles.setVersionUrl('1.8.8', 'file:///etc/passwd');
-  assert.equal(st.customUrls['1.8.8'], 'https://eaglercraft.q13x.com/');
+  st = profiles.setVersionUrl('1.12.2', 'file:///etc/passwd');
+  assert.equal(st.customUrls['1.12.2'], 'https://eaglercraft.q13x.com/');
 
-  st = profiles.setVersionUrl('1.8.8', 'https://evil.com/\x00test');
-  assert.equal(st.customUrls['1.8.8'], 'https://eaglercraft.q13x.com/');
+  st = profiles.setVersionUrl('1.12.2', 'https://evil.com/\x00test');
+  assert.equal(st.customUrls['1.12.2'], 'https://eaglercraft.q13x.com/');
 
   // Invalid versionId ignored
   st = profiles.setVersionUrl('9.9.9', 'https://example.com/');
   assert.equal(st.customUrls['9.9.9'], undefined);
 
   // Empty string clears override
-  st = profiles.setVersionUrl('1.8.8', '');
-  assert.equal(st.customUrls['1.8.8'], undefined);
-  assert.equal(st.activeVersionInfo.effectiveUrl, 'https://eaglercraft.com/mc/1.8.8/');
+  st = profiles.setVersionUrl('1.12.2', '');
+  assert.equal(st.customUrls['1.12.2'], undefined);
+  assert.equal(st.activeVersionInfo.effectiveUrl, 'https://eaglercraft.com/mc/1.12.2-wasm/');
 });
 
 test('validateServerAddress accepts wss and LAN ws, rejects unsafe schemes and public ws', () => {
@@ -122,46 +142,91 @@ test('sanitizeWorldPreset validates, clamps, and strips unsafe fields', () => {
 
   const valid = sanitizeWorldPreset({
     name: '  Skyblock Co-op  ',
-    version: '1.12.2',
-    gamemode: 'creative',
+    version: '1.21',
+    gamemode: 'spectator',
     difficulty: 'hard',
-    allowCheats: true,
+    renderDistance: 12,
     maxPlayers: 12,
-    relayUrl: 'wss://relay.deev.is/',
+    pvp: false,
+    allowCheats: true,
+    keepInventory: true,
+    worldType: 'amplified',
+    seed: '  -847291034  ',
+    motd: '  Welcome to Skyblock!\x00  ',
+    mods: ['optifine_hd', 'minimap-1', 'optifine_hd', 'bad mod!', 'a'.repeat(60)],
+    relayUrl: 'ws://192.168.1.50:8081',
     lastJoinCode: 'SKY_123-abc'
   });
   assert.deepEqual(valid, {
     name: 'Skyblock Co-op',
-    version: '1.12.2',
-    gamemode: 'creative',
+    version: '1.21',
+    gamemode: 'spectator',
     difficulty: 'hard',
-    allowCheats: true,
+    renderDistance: 12,
     maxPlayers: 12,
-    relayUrl: 'wss://relay.deev.is/',
+    pvp: false,
+    allowCheats: true,
+    keepInventory: true,
+    worldType: 'amplified',
+    seed: '-847291034',
+    motd: 'Welcome to Skyblock!',
+    mods: ['optifine_hd', 'minimap-1'],
+    relayUrl: 'ws://192.168.1.50:8081/',
     lastJoinCode: 'SKY_123-abc'
   });
 
   const clamped = sanitizeWorldPreset({
     name: 'A'.repeat(60),
     version: 'invalid',
-    gamemode: 'spectator',
+    gamemode: 'godmode',
     difficulty: 'nightmare',
-    allowCheats: 'yes',
+    renderDistance: 99,
     maxPlayers: 99,
+    pvp: 'no',
+    allowCheats: 'yes',
+    keepInventory: 1,
+    worldType: 'void',
+    seed: 'S'.repeat(100),
+    motd: 'M'.repeat(120),
+    mods: Array.from({ length: 30 }, (_, i) => `mod_${i}`),
     relayUrl: 'http://bad.example.com/',
     lastJoinCode: 'x!'
   });
   assert.equal(clamped.name.length, 40);
-  assert.equal(clamped.version, '1.8.8');
+  assert.equal(clamped.version, '1.12.2');
   assert.equal(clamped.gamemode, 'survival');
   assert.equal(clamped.difficulty, 'normal');
-  assert.equal(clamped.allowCheats, false);
+  assert.equal(clamped.renderDistance, 16);
   assert.equal(clamped.maxPlayers, 20);
+  assert.equal(clamped.pvp, true);
+  assert.equal(clamped.allowCheats, false);
+  assert.equal(clamped.keepInventory, false);
+  assert.equal(clamped.worldType, 'default');
+  assert.equal(clamped.seed.length, 64);
+  assert.equal(clamped.motd.length, 80);
+  assert.equal(clamped.mods.length, 20);
   assert.equal(clamped.relayUrl, '');
   assert.equal(clamped.lastJoinCode, '');
 
-  const lowPlayers = sanitizeWorldPreset({ name: 'Duo', maxPlayers: 1 });
-  assert.equal(lowPlayers.maxPlayers, 2);
+  const lowBounds = sanitizeWorldPreset({ name: 'Duo', maxPlayers: 1, renderDistance: 0 });
+  assert.equal(lowBounds.maxPlayers, 2);
+  assert.equal(lowBounds.renderDistance, 2);
+});
+
+test('buildWorldCommands generates Minecraft commands for hosting presets', () => {
+  assert.deepEqual(buildWorldCommands(null), []);
+  assert.deepEqual(
+    buildWorldCommands({ difficulty: 'normal', gamemode: 'survival', keepInventory: false }),
+    ['/difficulty normal', '/defaultgamemode survival']
+  );
+  assert.deepEqual(
+    buildWorldCommands({ difficulty: 'hard', gamemode: 'creative', keepInventory: true }),
+    ['/difficulty hard', '/defaultgamemode creative', '/gamerule keepInventory true']
+  );
+  assert.deepEqual(
+    buildWorldCommands({ difficulty: 'invalid', gamemode: 'invalid', keepInventory: true }),
+    ['/difficulty normal', '/defaultgamemode survival', '/gamerule keepInventory true']
+  );
 });
 
 test('saveServer and removeServer manage saved servers with validation and caps', (t) => {
@@ -304,7 +369,7 @@ test('persists state across reloads and recovers from corrupt JSON', (t) => {
   const logs = [];
   fs.writeFileSync(path.join(dir, 'profiles.json'), '{not-valid-json', 'utf8');
   const p3 = createEaglerProfiles({ dir, log: (m) => logs.push(m) });
-  assert.equal(p3.getState().selectedVersion, '1.8.8');
+  assert.equal(p3.getState().selectedVersion, '1.12.2');
   assert.equal(p3.getState().worlds.length, 1);
   assert.equal(logs.length, 1);
 });
