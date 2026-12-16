@@ -343,10 +343,11 @@ function nxBuildEaglerLaunchUrl(baseUrl, { joinCode, relayUrl } = {}) {
 }
 
 function nxCurrentWorldInstallOpts(worldNameOverride = '') {
-  const isSkyBlock = nxGamingDrafts.worldType === 'skyblock';
+  const hasSkyBlockMod = (nxEaglerModsState.installed || []).some(m => m.id === 'skyblock-pack' && m.enabled);
+  const isSkyBlock = nxGamingDrafts.worldType === 'skyblock' || hasSkyBlockMod;
   const fallbackName = isSkyBlock ? 'SkyBlock 2.1' : 'Survival with Friends';
   return {
-    worldType: nxGamingDrafts.worldType || 'default',
+    worldType: isSkyBlock ? 'skyblock' : (nxGamingDrafts.worldType || 'default'),
     worldName: (worldNameOverride || nxGamingDrafts.worldName || fallbackName).trim() || fallbackName,
     version: nxEaglerProfilesState.selectedVersion,
     gamemode: nxGamingDrafts.gamemode || 'survival',
@@ -2196,7 +2197,8 @@ function nxRenderGamingSidebar(panel, { resetScroll = false } = {}) {
         nxGamingDrafts.worldName = opts.worldName;
         if (worldInp && !worldInp.value.trim()) worldInp.value = opts.worldName;
         nxLaunchEaglercraft({ worldName: opts.worldName });
-        toast(`World "${opts.worldName}" synced! Open it in Singleplayer, then press Esc → Open to LAN.`, 'ok');
+        const modeLabel = opts.worldType === 'skyblock' ? 'SkyBlock 2.1 world' : 'World';
+        toast(`${modeLabel} "${opts.worldName}" synced into Eaglercraft! Open Singleplayer → "${opts.worldName}" (don't create a new world), then Esc → Open to LAN.`, 'ok', 7500);
       };
     }
 

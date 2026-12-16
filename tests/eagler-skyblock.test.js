@@ -10,7 +10,9 @@ const {
   getStorageLayout,
   generateSkyBlockWorld,
   buildIndexedDbInstallScript,
+  isEaglerGameHostUrl,
   isEaglerPlayUrl,
+  buildPlayerProfileScript,
   detectEaglerVersionFromUrl,
   SPAWN_X,
   SPAWN_Y,
@@ -188,12 +190,17 @@ test('buildIndexedDbInstallScript emits syntactically valid JavaScript', () => {
   assert.ok(script.includes('worlds_list.txt'));
 });
 
-test('isEaglerPlayUrl matches redirected locale /play/game routes and custom targets', () => {
+test('isEaglerPlayUrl matches redirected locale /play/game routes, game-host iframe, and custom targets', () => {
+  assert.equal(isEaglerGameHostUrl('https://support.eaglercraft.net/game-host'), true);
+  assert.equal(isEaglerPlayUrl('https://support.eaglercraft.net/game-host'), true);
   assert.equal(isEaglerPlayUrl('https://eaglercraft.com/de/play/game?version=1.8.8-wasm'), true);
   assert.equal(isEaglerPlayUrl('https://eaglercraft.com/play?version=1.12.2-wasm'), true);
   assert.equal(isEaglerPlayUrl('https://eaglercraft.com/mc/1.8.8-wasm/'), true);
   assert.equal(isEaglerPlayUrl('file:///tmp/eagler.html', ['file:///tmp/eagler.html']), true);
   assert.equal(isEaglerPlayUrl('https://example.com/play/game', ['https://eaglercraft.com/mc/1.8.8-wasm/']), false);
+  const profScript = buildPlayerProfileScript('Kaffein_123');
+  assert.doesNotThrow(() => new vm.Script(profScript));
+  assert.ok(profScript.includes('EaglercraftX 1.8 WebAssembly__eaglercraftX.p'));
 });
 
 test('detectEaglerVersionFromUrl and skyblock worldType sanitize cleanly', () => {

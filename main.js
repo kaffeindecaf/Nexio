@@ -39,7 +39,7 @@ const { isAllowedWebviewUrl, isAllowedTabUrl, isAllowedExternalUrl } = require('
 const { createEaglerLan } = require('./lib/eagler-lan');
 const { createEaglerMods } = require('./lib/eagler-mods');
 const { createEaglerProfiles } = require('./lib/eagler-profiles');
-const { isEaglerPlayUrl, detectEaglerVersionFromUrl } = require('./lib/eagler-skyblock');
+const { isEaglerGameHostUrl, isEaglerPlayUrl, buildPlayerProfileScript, detectEaglerVersionFromUrl } = require('./lib/eagler-skyblock');
 const { prepareSkyBlockWorld, generateConfiguredWorld, buildIndexedDbInstallScript } = require('./lib/eagler-world-converter');
 const { createRobloxFriends } = require('./lib/roblox-friends');
 const { createModrinthClient } = require('./lib/modrinth');
@@ -670,16 +670,30 @@ function isEaglerClientPage(url) {
 }
 
 function eaglerTargetFrames(wc) {
-  if (!wc || wc.isDestroyed() || !wc.mainFrame) return [];
+  if (!wc || wc.isDestroyed() || !wc.mainFrame) return { gameHostFrames: [], otherFrames: [], all: [] };
   const seen = new Set();
-  const frames = [];
+  const gameHostFrames = [];
+  const otherFrames = [];
   const all = [wc.mainFrame, ...(Array.isArray(wc.mainFrame.framesInSubtree) ? wc.mainFrame.framesInSubtree : [])];
   for (const frame of all) {
     if (!frame || seen.has(frame) || frame.detached) continue;
     seen.add(frame);
-    if (frame === wc.mainFrame || isEaglerClientPage(frame.url)) frames.push(frame);
+    if (isEaglerGameHostUrl(frame.url)) gameHostFrames.push(frame);
+    else if (frame === wc.mainFrame || isEaglerClientPage(frame.url)) otherFrames.push(frame);
   }
-  return frames;
+  return { gameHostFrames, otherFrames, all: [...gameHostFrames, ...otherFrames] };
+}
+
+async function syncEaglerPlayerProfile(wc) {
+  if (!wc || wc.isDestroyed() || !eaglerLan) return;
+  const playerName = eaglerLan.status()?.playerName;
+  const script = buildPlayerProfileScript(playerName);
+  if (!script) return;
+  const { all } = eaglerTargetFrames(wc);
+  for (const frame of all) {
+    if (wc.isDestroyed() || frame.detached) continue;
+    try { await frame.executeJavaScript(script, false); } catch { }
+  }
 }
 
 async function installWorldIntoWebContents(wc, opts = {}) {
@@ -687,7 +701,8 @@ async function installWorldIntoWebContents(wc, opts = {}) {
   const url = wc.getURL();
   const fallbackVersion = eaglerProfiles?.getState?.()?.selectedVersion || '1.8.8';
   const version = opts.version || detectEaglerVersionFromUrl(url, fallbackVersion);
-  const isSkyBlock = opts.worldType === 'skyblock' || opts.skyblock === true;
+  const hasSkyBlockMod = Boolean(eaglerMods?.enabledScripts?.().some(m => m.id === 'skyblock-pack'));
+  const isSkyBlock = opts.worldType === 'skyblock' || opts.skyblock === true || hasSkyBlockMod;
   const worldOpts = {
     version,
     worldName: opts.worldName || (isSkyBlock ? 'SkyBlock 2.1' : 'Survival with Friends'),
@@ -703,8 +718,11 @@ async function installWorldIntoWebContents(wc, opts = {}) {
     ? await prepareSkyBlockWorld(mapsCacheDir, worldOpts)
     : generateConfiguredWorld(worldOpts);
   const script = buildIndexedDbInstallScript(bundle, { overwrite: Boolean(opts.overwrite) });
+  // Write to the actual game-host origin (support.eaglercraft.net/game-host) when present!
+  const { gameHostFrames, otherFrames } = eaglerTargetFrames(wc);
+  const preferred = gameHostFrames.length ? gameHostFrames : otherFrames;
   let lastResult = { ok: false, error: 'No Eaglercraft frame available' };
-  for (const frame of eaglerTargetFrames(wc)) {
+  for (const frame of preferred) {
     if (wc.isDestroyed() || frame.detached) continue;
     try {
       const res = await frame.executeJavaScript(script, false);
@@ -740,40 +758,53 @@ const EAGLER_CLIENT_BRIDGE_CODE = `(() => {
   setInterval(scanForJoinCode, 2500);
 })();`;
 
+const eaglerInjectBusy = new WeakSet();
 async function injectEaglerMods(wc) {
   if (!eaglerMods || wc.isDestroyed() || wc.session !== session.fromPartition(PART_MAIN)) return;
   const url = wc.getURL();
   if (!isEaglerClientPage(url)) return;
-  const scripts = eaglerMods.enabledScripts();
-  const hasSkyBlockMod = scripts.some(mod => mod.id === 'skyblock-pack');
-  const activeWorld = eaglerProfiles?.getState?.()?.worlds?.find(w => w.worldType === 'skyblock');
-  if (pendingWorldInstall || hasSkyBlockMod || activeWorld) {
-    const installOpts = pendingWorldInstall || {
-      worldType: 'skyblock',
-      worldName: activeWorld?.name || 'SkyBlock 2.1',
-      gamemode: activeWorld?.gamemode || 'survival',
-      difficulty: activeWorld?.difficulty || 'normal',
-      allowCheats: activeWorld?.allowCheats,
-      keepInventory: activeWorld?.keepInventory,
-      seed: activeWorld?.seed || '',
-      overwrite: false
-    };
-    pendingWorldInstall = null;
-    try { await installWorldIntoWebContents(wc, installOpts); }
-    catch (err) { log('Eaglercraft world auto-install failed:', err?.message || err); }
-  }
-  const frames = eaglerTargetFrames(wc);
-  for (const frame of frames) {
-    if (wc.isDestroyed() || frame.detached) continue;
-    try { await frame.executeJavaScript(EAGLER_CLIENT_BRIDGE_CODE, false); } catch { }
-  }
-  for (const mod of scripts) {
-    if (wc.isDestroyed()) return;
-    for (const frame of frames) {
-      if (wc.isDestroyed() || frame.detached) continue;
-      try { await frame.executeJavaScript(mod.code, false); }
-      catch (err) { log('Eaglercraft mod failed:', mod.id, err?.message || err); }
+  if (eaglerInjectBusy.has(wc)) return;
+  eaglerInjectBusy.add(wc);
+  try {
+    await syncEaglerPlayerProfile(wc);
+    const { gameHostFrames, otherFrames } = eaglerTargetFrames(wc);
+    const isComWrapper = /^https?:\/\/(?:www\.)?eaglercraft\.com\//i.test(url);
+    // On eaglercraft.com, wait until support.eaglercraft.net/game-host frame is mounted before installing world & mods
+    if (isComWrapper && !gameHostFrames.length) return;
+    const targetFrames = gameHostFrames.length ? gameHostFrames : otherFrames;
+
+    const scripts = eaglerMods.enabledScripts();
+    const hasSkyBlockMod = scripts.some(mod => mod.id === 'skyblock-pack');
+    const activeWorld = eaglerProfiles?.getState?.()?.worlds?.find(w => w.worldType === 'skyblock');
+    if (pendingWorldInstall || hasSkyBlockMod || activeWorld) {
+      const installOpts = pendingWorldInstall || {
+        worldType: 'skyblock',
+        worldName: activeWorld?.name || 'SkyBlock 2.1',
+        gamemode: activeWorld?.gamemode || 'survival',
+        difficulty: activeWorld?.difficulty || 'normal',
+        allowCheats: activeWorld?.allowCheats,
+        keepInventory: activeWorld?.keepInventory,
+        seed: activeWorld?.seed || '',
+        overwrite: false
+      };
+      pendingWorldInstall = null;
+      try { await installWorldIntoWebContents(wc, installOpts); }
+      catch (err) { log('Eaglercraft world auto-install failed:', err?.message || err); }
     }
+    for (const frame of targetFrames) {
+      if (wc.isDestroyed() || frame.detached) continue;
+      try { await frame.executeJavaScript(EAGLER_CLIENT_BRIDGE_CODE, false); } catch { }
+    }
+    for (const mod of scripts) {
+      if (wc.isDestroyed()) return;
+      for (const frame of targetFrames) {
+        if (wc.isDestroyed() || frame.detached) continue;
+        try { await frame.executeJavaScript(mod.code, false); }
+        catch (err) { log('Eaglercraft mod failed:', mod.id, err?.message || err); }
+      }
+    }
+  } finally {
+    eaglerInjectBusy.delete(wc);
   }
 }
 
@@ -1550,6 +1581,7 @@ app.on('web-contents-created', (_e, wc) => {
     if (choice === 0) event.preventDefault();
   });
   wc.on('dom-ready', () => { injectIntoPage(wc); void injectEaglerMods(wc); });
+  wc.on('did-frame-finish-load', () => { void injectEaglerMods(wc); });
   wc.on('console-message', (ev) => {
     const msg = typeof ev?.message === 'string' ? ev.message : '';
     if (!msg.startsWith(EAGLER_BRIDGE_PREFIX) || wc.isDestroyed() || !isEaglerClientPage(wc.getURL())) return;
@@ -2514,7 +2546,18 @@ let modrinth = null;
 handle('eagler:status', e => privateShells.has(e.sender) || !eaglerLan ? null : eaglerLan.status());
 handle('eagler:install', e => privateShells.has(e.sender) || !eaglerLan || !profileWritable ? null : eaglerLan.install());
 handle('eagler:uninstall', e => privateShells.has(e.sender) || !eaglerLan || !profileWritable ? null : eaglerLan.uninstall());
-handle('eagler:configure', (e, patch) => privateShells.has(e.sender) || !eaglerLan || !profileWritable ? null : eaglerLan.configure(patch));
+handle('eagler:configure', (e, patch) => {
+  if (privateShells.has(e.sender) || !eaglerLan || !profileWritable) return null;
+  const next = eaglerLan.configure(patch);
+  if (patch && typeof patch.playerName === 'string') {
+    for (const wc of webContents.getAllWebContents()) {
+      if (!wc.isDestroyed() && wc.getType() === 'webview' && wc.hostWebContents === e.sender && isEaglerClientPage(wc.getURL())) {
+        void syncEaglerPlayerProfile(wc);
+      }
+    }
+  }
+  return next;
+});
 handle('eagler:presence', (e, state) => privateShells.has(e.sender) || !eaglerLan ? null : eaglerLan.setPresence(state));
 handle('eagler:create-invite', (e, payload) => privateShells.has(e.sender) || !eaglerLan ? { error: 'Unavailable' } : eaglerLan.createInvite(payload));
 handle('eagler:parse-invite', (e, text) => privateShells.has(e.sender) || !eaglerLan ? { error: 'Unavailable' } : eaglerLan.parseInvite(text));
@@ -2558,7 +2601,8 @@ handle('eagler:save-world', (e, world) => privateShells.has(e.sender) || !eagler
 handle('eagler:remove-world', (e, id) => privateShells.has(e.sender) || !eaglerProfiles || !profileWritable ? null : eaglerProfiles.removeWorld(id));
 async function handleInstallEaglerWorld(e, opts = {}) {
   if (privateShells.has(e.sender) || !eaglerLan) return { ok: false, error: 'Unavailable' };
-  const isSkyBlock = opts?.worldType === 'skyblock' || opts?.skyblock === true;
+  const hasSkyBlockMod = Boolean(eaglerMods?.enabledScripts?.().some(m => m.id === 'skyblock-pack'));
+  const isSkyBlock = opts?.worldType === 'skyblock' || opts?.skyblock === true || hasSkyBlockMod;
   const cleanOpts = {
     worldType: isSkyBlock ? 'skyblock' : (typeof opts?.worldType === 'string' ? opts.worldType : 'default'),
     worldName: typeof opts?.worldName === 'string' && opts.worldName.trim() ? opts.worldName.trim() : (isSkyBlock ? 'SkyBlock 2.1' : 'Survival with Friends'),
