@@ -768,6 +768,18 @@ if (typeof api !== 'undefined' && api?.eagler?.status) {
 }
 if (typeof api !== 'undefined' && api?.on) {
   api.on('eagler:state', nxApplyEaglerState);
+  api.on('eagler:client-event', ev => {
+    if (!ev || typeof ev !== 'object') return;
+    if (ev.type === 'join-code' && typeof ev.code === 'string' && /^[a-z0-9]{5}$/i.test(ev.code)) {
+      const code = ev.code.toLowerCase();
+      if (nxGamingDrafts.joinCode !== code) {
+        nxGamingDrafts.joinCode = code;
+        const codeInp = gamingSidebar?.querySelector?.('[data-field="joinCode"]');
+        if (codeInp) codeInp.value = code;
+        toast(`Captured Eaglercraft LAN code "${code}" into Host panel!`, 'ok');
+      }
+    }
+  });
 }
 
 /* ------------------------------------------------------------ sidebar panel */
@@ -2180,18 +2192,24 @@ function nxRenderGamingSidebar(panel, { resetScroll = false } = {}) {
     const launchHostBtn = $('.gs-launch-host-btn', panel);
     if (launchHostBtn) {
       launchHostBtn.onclick = () => {
-        nxLaunchEaglercraft();
-        toast('In Eaglercraft, press Esc → Open to LAN, then paste the 5-letter code here.');
+        const opts = nxCurrentWorldInstallOpts(worldInp?.value);
+        nxGamingDrafts.worldName = opts.worldName;
+        if (worldInp && !worldInp.value.trim()) worldInp.value = opts.worldName;
+        nxLaunchEaglercraft({ worldName: opts.worldName });
+        toast(`World "${opts.worldName}" synced! Open it in Singleplayer, then press Esc → Open to LAN.`, 'ok');
       };
     }
 
     const shareWorld = async () => {
-      const worldName = (worldInp?.value || '').trim() || 'My Survival World';
+      const worldOpts = nxCurrentWorldInstallOpts(worldInp?.value);
+      const worldName = worldOpts.worldName;
+      nxGamingDrafts.worldName = worldName;
       const joinCode = (codeInp?.value || '').trim();
       if (!joinCode) {
         codeInp?.focus();
         return toast('Open Eaglercraft → Pause → Open to LAN, then enter the 5-letter code.', 'err');
       }
+      api.eagler?.installWorld?.(worldOpts).catch(() => {});
       const hostMeta = {
         worldName,
         joinCode,

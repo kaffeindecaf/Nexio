@@ -677,10 +677,10 @@ function nxSlopIntro() {
 }
 function nxSlopMaybeIntro() {
   if (!slop.el || !S.settings?.slop || S.settings.slopIntroSeen) return;
-  if ($('#onb') || document.hidden) return;  // not during setup / when hidden — retried later
+  if ($('#onb') || $('#first-run-tour') || document.hidden) return;  // not during setup/tour or when hidden — retried later
   S.settings.slopIntroSeen = true;
   saveSettings();
-  slopLater('introStart', 800, () => { if (slop.el && !$('#onb')) nxSlopIntro(); });
+  slopLater('introStart', 800, () => { if (slop.el && !$('#onb') && !$('#first-run-tour')) nxSlopIntro(); });
 }
 
 /* ------------------------------------------------------------ the pet itself */

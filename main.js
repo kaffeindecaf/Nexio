@@ -717,6 +717,29 @@ async function installWorldIntoWebContents(wc, opts = {}) {
   return lastResult;
 }
 
+const EAGLER_BRIDGE_PREFIX = '[nexio-eagler-bridge] ';
+const EAGLER_CLIENT_BRIDGE_CODE = `(() => {
+  if (window.__nexioEaglerBridge) return;
+  window.__nexioEaglerBridge = true;
+  const emit = payload => { try { console.info(${JSON.stringify(EAGLER_BRIDGE_PREFIX)} + JSON.stringify(payload)); } catch {} };
+  window.addEventListener('gameScreenChanged', ev => {
+    const screen = String(ev?.detail?.screen || ev?.detail || '').slice(0, 80);
+    if (screen) emit({ type: 'screen', screen });
+  });
+  let lastCode = '';
+  const scanForJoinCode = () => {
+    try {
+      const text = (document.body?.innerText || '').slice(0, 4000);
+      const m = text.match(/(?:join\\s*code|invite\\s*code|shared\\s*world\\s*code)\\s*[:#]?\\s*([a-z0-9]{5})/i);
+      if (m && m[1] && m[1].toLowerCase() !== lastCode) {
+        lastCode = m[1].toLowerCase();
+        emit({ type: 'join-code', code: lastCode });
+      }
+    } catch {}
+  };
+  setInterval(scanForJoinCode, 2500);
+})();`;
+
 async function injectEaglerMods(wc) {
   if (!eaglerMods || wc.isDestroyed() || wc.session !== session.fromPartition(PART_MAIN)) return;
   const url = wc.getURL();
@@ -740,6 +763,10 @@ async function injectEaglerMods(wc) {
     catch (err) { log('Eaglercraft world auto-install failed:', err?.message || err); }
   }
   const frames = eaglerTargetFrames(wc);
+  for (const frame of frames) {
+    if (wc.isDestroyed() || frame.detached) continue;
+    try { await frame.executeJavaScript(EAGLER_CLIENT_BRIDGE_CODE, false); } catch { }
+  }
   for (const mod of scripts) {
     if (wc.isDestroyed()) return;
     for (const frame of frames) {
@@ -1523,6 +1550,17 @@ app.on('web-contents-created', (_e, wc) => {
     if (choice === 0) event.preventDefault();
   });
   wc.on('dom-ready', () => { injectIntoPage(wc); void injectEaglerMods(wc); });
+  wc.on('console-message', (ev) => {
+    const msg = typeof ev?.message === 'string' ? ev.message : '';
+    if (!msg.startsWith(EAGLER_BRIDGE_PREFIX) || wc.isDestroyed() || !isEaglerClientPage(wc.getURL())) return;
+    try {
+      const data = JSON.parse(msg.slice(EAGLER_BRIDGE_PREFIX.length));
+      const owner = guestOwner(wc);
+      if (owner && !owner.isDestroyed() && !privateShells.has(owner.webContents)) {
+        sendTo(owner, 'eagler:client-event', { wcId: wc.id, ...data });
+      }
+    } catch { }
+  });
   // Ctrl + mouse wheel zoom
   wc.on('zoom-changed', (_ev, dir) => sendTo(guestOwner(wc), 'zoom-wheel', { wcId: wc.id, dir }));
   wc.on('before-input-event', (ev, input) => {
