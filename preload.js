@@ -44,6 +44,7 @@ contextBridge.exposeInMainWorld('emi', {
     removeServer: id => inv('eagler:remove-server', id),
     saveWorld: world => inv('eagler:save-world', world),
     removeWorld: id => inv('eagler:remove-world', id),
+    installWorld: opts => inv('eagler:install-world', opts),
     installSkyBlockWorld: opts => inv('eagler:install-skyblock-world', opts)
   },
   roblox: {

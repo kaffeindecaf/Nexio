@@ -133,9 +133,11 @@ function nxNormalizeEaglerUrl(url) {
 function nxFindEaglerTab(targetUrl) {
   if (!Array.isArray(tabs)) return null;
   const want = nxNormalizeEaglerUrl(targetUrl);
+  const wantIsEaglerHost = /^https?:\/\/(?:www\.)?eaglercraft\.com\//i.test(want);
   return tabs.find(t => {
     if (!t || t.incognito || t.google || !t.url) return false;
     const cur = nxNormalizeEaglerUrl(t.url);
+    if (wantIsEaglerHost && /^https?:\/\/(?:www\.)?eaglercraft\.com\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:play|mc\/)/i.test(cur)) return true;
     return cur === want || (want.startsWith('http') && cur.startsWith(want));
   }) || null;
 }
@@ -322,7 +324,7 @@ function nxShowJoinBanner({ joinCode, relayUrl, worldName, hostName } = {}) {
 
 function nxBuildEaglerLaunchUrl(baseUrl, { joinCode, relayUrl } = {}) {
   const raw = String(baseUrl || '').trim();
-  if (!joinCode || !raw) return raw;
+  if (!raw) return raw;
   try {
     const u = new URL(raw);
     const host = u.hostname.toLowerCase();
@@ -331,7 +333,7 @@ function nxBuildEaglerLaunchUrl(baseUrl, { joinCode, relayUrl } = {}) {
         : (nxEaglerProfilesState.selectedVersion === '1.5.2' ? '1.5.2' : '1.8.8-wasm');
       const playUrl = new URL('https://eaglercraft.com/play/game');
       playUrl.searchParams.set('version', ver);
-      playUrl.searchParams.set('joinWorld', String(joinCode).trim().toLowerCase());
+      if (joinCode) playUrl.searchParams.set('joinWorld', String(joinCode).trim().toLowerCase());
       if (relayUrl) playUrl.searchParams.set('relay', String(relayUrl).trim());
       playUrl.searchParams.set('launch', '1');
       return playUrl.toString();
@@ -340,25 +342,33 @@ function nxBuildEaglerLaunchUrl(baseUrl, { joinCode, relayUrl } = {}) {
   return raw;
 }
 
-function nxLaunchEaglercraft({ joinCode, relayUrl, worldName, hostName } = {}) {
+function nxCurrentWorldInstallOpts(worldNameOverride = '') {
+  const isSkyBlock = nxGamingDrafts.worldType === 'skyblock';
+  const fallbackName = isSkyBlock ? 'SkyBlock 2.1' : 'Survival with Friends';
+  return {
+    worldType: nxGamingDrafts.worldType || 'default',
+    worldName: (worldNameOverride || nxGamingDrafts.worldName || fallbackName).trim() || fallbackName,
+    version: nxEaglerProfilesState.selectedVersion,
+    gamemode: nxGamingDrafts.gamemode || 'survival',
+    difficulty: nxGamingDrafts.difficulty || 'normal',
+    allowCheats: Boolean(nxGamingDrafts.allowCheats),
+    keepInventory: Boolean(nxGamingDrafts.keepInventory),
+    seed: nxGamingDrafts.seed || '',
+    overwrite: false
+  };
+}
+
+function nxLaunchEaglercraft({ joinCode, relayUrl, worldName, hostName, forceNavigate = false } = {}) {
   const baseUrl = nxEaglerTargetUrl();
   const url = nxBuildEaglerLaunchUrl(baseUrl, { joinCode, relayUrl });
-  const existing = nxFindEaglerTab(baseUrl);
-  if (nxGamingDrafts.worldType === 'skyblock' && api.eagler?.installSkyBlockWorld) {
-    api.eagler.installSkyBlockWorld({
-      worldName: (worldName || nxGamingDrafts.worldName || 'SkyBlock').trim() || 'SkyBlock',
-      version: nxEaglerProfilesState.selectedVersion,
-      gamemode: nxGamingDrafts.gamemode,
-      difficulty: nxGamingDrafts.difficulty,
-      allowCheats: nxGamingDrafts.allowCheats,
-      keepInventory: nxGamingDrafts.keepInventory,
-      seed: nxGamingDrafts.seed,
-      overwrite: false
-    }).catch(() => {});
+  const existing = nxFindEaglerTab(url);
+  if ((!joinCode || nxGamingDrafts.worldType === 'skyblock') && api.eagler?.installWorld) {
+    api.eagler.installWorld(nxCurrentWorldInstallOpts(worldName)).catch(() => {});
   }
-  if (existing && !joinCode) {
+  const needsNav = Boolean(forceNavigate || joinCode || (existing && existing.url !== url && !String(existing.url || '').includes(`version=${nxEaglerProfilesState.selectedVersion}`)));
+  if (existing && !needsNav) {
     activate(existing);
-  } else if (existing && joinCode) {
+  } else if (existing && needsNav) {
     activate(existing);
     if (existing.view?.loadURL) existing.view.loadURL(url).catch(() => {});
   } else {
@@ -1798,10 +1808,15 @@ function nxRenderGamingSidebar(panel, { resetScroll = false } = {}) {
 
   // Wire Version Choice Menu pills
   $$('.gs-ver-pill', panel).forEach(btn => {
-    btn.onclick = () => {
+    btn.onclick = async () => {
       const id = btn.dataset.verId;
-      if (!id || id === nxEaglerProfilesState.selectedVersion) return;
-      nxSwitchEaglerVersion(id);
+      if (!id) return;
+      if (id !== nxEaglerProfilesState.selectedVersion) {
+        await nxSwitchEaglerVersion(id);
+      }
+      if (id !== 'custom' || nxGamingDrafts.customUrl || nxEaglerState?.localClientFile) {
+        nxLaunchEaglercraft({ forceNavigate: true });
+      }
     };
   });
 
@@ -2523,9 +2538,8 @@ function nxRenderGamingSidebar(panel, { resetScroll = false } = {}) {
     btn.onclick = async () => {
       const srv = (nxEaglerProfilesState.servers || []).find(s => s.id === btn.dataset.srvId);
       if (!srv) return;
-      if (srv.version && srv.version !== nxEaglerProfilesState.selectedVersion && api.eagler?.setVersion) {
-        await api.eagler.setVersion(srv.version).catch(() => {});
-        nxEaglerProfilesState.selectedVersion = srv.version;
+      if (srv.version && srv.version !== nxEaglerProfilesState.selectedVersion) {
+        await nxSwitchEaglerVersion(srv.version, { silent: true });
       }
       await nxCopyText(srv.address);
       nxLaunchEaglercraft();

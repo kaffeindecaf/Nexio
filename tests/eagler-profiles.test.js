@@ -24,11 +24,11 @@ test('exposes expected EAGLER_VERSIONS catalog', () => {
   assert.deepEqual(Object.keys(EAGLER_VERSIONS), ['1.12.2', '1.8.8', '1.21', '1.5.2', 'custom']);
   assert.equal(EAGLER_VERSIONS['1.12.2'].shortLabel, '1.12.2');
   assert.equal(EAGLER_VERSIONS['1.12.2'].badge, 'Newest Stable');
-  assert.equal(EAGLER_VERSIONS['1.12.2'].defaultUrl, 'https://eaglercraft.com/mc/1.12.2-wasm/');
+  assert.equal(EAGLER_VERSIONS['1.12.2'].defaultUrl, 'https://eaglercraft.com/play/game?version=1.12.2-wasm&launch=1');
   assert.equal(EAGLER_VERSIONS['1.12.2'].supportsLan, true);
   assert.equal(EAGLER_VERSIONS['1.12.2'].supportsMods, true);
   assert.equal(EAGLER_VERSIONS['1.8.8'].badge, 'Best LAN / PvP');
-  assert.equal(EAGLER_VERSIONS['1.8.8'].mirrors.length, 3);
+  assert.equal(EAGLER_VERSIONS['1.8.8'].mirrors.length, 4);
   assert.equal(EAGLER_VERSIONS['1.21'].badge, 'Experimental');
   assert.equal(EAGLER_VERSIONS['1.21'].defaultUrl, 'https://eaglercraft.dev/');
   assert.equal(EAGLER_VERSIONS['1.21'].supportsMods, false);
@@ -48,7 +48,7 @@ test('switches versions and ignores invalid or prototype version IDs', (t) => {
 
   let st = profiles.setVersion('1.8.8');
   assert.equal(st.selectedVersion, '1.8.8');
-  assert.equal(st.activeVersionInfo.defaultUrl, 'https://eaglercraft.com/mc/1.8.8-wasm/');
+  assert.equal(st.activeVersionInfo.defaultUrl, 'https://eaglercraft.com/play/game?version=1.8.8-wasm&launch=1');
 
   st = profiles.setVersion('1.21');
   assert.equal(st.selectedVersion, '1.21');
@@ -104,7 +104,7 @@ test('setVersionUrl validates https and file html URLs and clears overrides', (t
   // Empty string clears override
   st = profiles.setVersionUrl('1.12.2', '');
   assert.equal(st.customUrls['1.12.2'], undefined);
-  assert.equal(st.activeVersionInfo.effectiveUrl, 'https://eaglercraft.com/mc/1.12.2-wasm/');
+  assert.equal(st.activeVersionInfo.effectiveUrl, 'https://eaglercraft.com/play/game?version=1.12.2-wasm&launch=1');
 });
 
 test('validateServerAddress accepts wss and LAN ws, rejects unsafe schemes and public ws', () => {
