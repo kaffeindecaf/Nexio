@@ -59,3 +59,15 @@ test('a prerelease tag binds the prerelease versions in the package names', asyn
   assert.equal(manifest.version, preview);
   assert.equal(manifest.assets['macos-dmg-universal'].name, `Nexio-${preview}-mac.dmg`);
 });
+
+test('windows and linux releases omit macos-dmg-universal when macOS build is disabled', async t => {
+  const directory = await fixture(t);
+  await fs.unlink(path.join(directory, assets['macos-dmg-universal']));
+  await writeReleaseMetadata(directory, version, 'v' + version);
+  const manifest = JSON.parse(await fs.readFile(path.join(directory, 'update-manifest.json'), 'utf8'));
+  assert.equal(manifest.assets['macos-dmg-universal'], undefined);
+  assert.equal(manifest.assets['windows-nsis-x64'].name, 'Nexio-Setup.exe');
+  assert.equal(manifest.assets['windows-portable-x64'].name, 'Nexio.exe');
+  assert.equal(manifest.assets['linux-appimage-x64'].name, `Nexio-${version}.AppImage`);
+  assert.equal(manifest.assets['linux-tar-x64'].name, `Nexio-${version}.tar.gz`);
+});

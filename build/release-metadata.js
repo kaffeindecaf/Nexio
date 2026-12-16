@@ -2,7 +2,7 @@
 // made by kaffein your local tech furry dude
 
 const { createHash } = require('node:crypto');
-const { createReadStream } = require('node:fs');
+const { createReadStream, existsSync } = require('node:fs');
 const { writeFile } = require('node:fs/promises');
 const path = require('node:path');
 const { isReleaseVersion, releaseTag, releasePackageNames } = require('../lib/release-packages');
@@ -15,7 +15,9 @@ async function writeReleaseMetadata(directory, version, tag) {
   const packages = Object.entries(releasePackageNames(version));
   const assets = {};
   for (const [target, name] of packages) {
-    const stream = createReadStream(path.join(directory, name));
+    const filePath = path.join(directory, name);
+    if (target === 'macos-dmg-universal' && !existsSync(filePath)) continue;
+    const stream = createReadStream(filePath);
     const hash = createHash('sha256');
     for await (const chunk of stream) hash.update(chunk);
     if (stream.bytesRead === 0) throw new Error('Empty release artifact: ' + name);

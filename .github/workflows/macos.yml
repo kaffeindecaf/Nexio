@@ -1,24 +1,7 @@
 name: macOS package checks
 
 on:
-  push:
-    branches: [main, 'codex/**']
-    paths:
-      - '.github/workflows/macos.yml'
-      - 'build/**'
-      - 'lib/**'
-      - 'main.js'
-      - 'preload.js'
-      - 'src/**'
-      - 'package*.json'
-      - 'tests/release-smoke.js'
-  pull_request:
   workflow_dispatch:
-  workflow_call:
-    inputs:
-      package_only:
-        type: boolean
-        default: false
 
 permissions:
   contents: read

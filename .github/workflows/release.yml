@@ -40,13 +40,13 @@ jobs:
         run: node build/embed-error-reporting-endpoint.js
       # These releases have publisher-signed metadata and a Windows installer without Authenticode.
       - name: Build the Windows installer without Authenticode
-        if: github.ref_type != 'tag' || contains(fromJSON('["v2.10.0", "v2.11.0", "v2.11.1", "v2.11.2", "v2.12.0", "v2.12.1", "v2.12.2", "v2.12.3"]'), github.ref_name)
+        if: github.ref_type != 'tag' || contains(fromJSON('["v2.10.0", "v2.11.0", "v2.11.1", "v2.11.2", "v2.12.0", "v2.12.1", "v2.12.2", "v2.12.3", "v2.12.4"]'), github.ref_name)
         run: |
           npm run dist
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run dist:portable
       - name: Build and verify the signed installer
-        if: github.ref_type == 'tag' && !contains(fromJSON('["v2.10.0", "v2.11.0", "v2.11.1", "v2.11.2", "v2.12.0", "v2.12.1", "v2.12.2", "v2.12.3"]'), github.ref_name)
+        if: github.ref_type == 'tag' && !contains(fromJSON('["v2.10.0", "v2.11.0", "v2.11.1", "v2.11.2", "v2.12.0", "v2.12.1", "v2.12.2", "v2.12.3", "v2.12.4"]'), github.ref_name)
         env:
           WIN_CSC_LINK: ${{ secrets.WINDOWS_CERT }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
@@ -119,14 +119,9 @@ jobs:
             dist/*.tar.gz
           if-no-files-found: error
 
-  macos:
-    uses: ./.github/workflows/macos.yml
-    with:
-      package_only: ${{ inputs.package_only == true }}
-
   release:
     if: github.ref_type == 'tag'
-    needs: [windows, linux, macos]
+    needs: [windows, linux]
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -177,9 +172,9 @@ jobs:
           channel=(--latest)
           if [[ "$version" == *-* ]]; then channel=(--prerelease --latest=false); fi
           notes=()
-          if [[ "$version" == '2.10.0' || "$version" == '2.11.0' || "$version" == '2.11.1' || "$version" == '2.11.2' || "$version" == '2.12.0' || "$version" == '2.12.1' || "$version" == '2.12.2' || "$version" == '2.12.3' ]]; then
-            notes=(--notes 'Nexio signs the update manifest and checksums with its OpenPGP key. The Windows executables have no Authenticode signature. The macOS app uses ad hoc signing.')
+          if [[ "$version" == '2.10.0' || "$version" == '2.11.0' || "$version" == '2.11.1' || "$version" == '2.11.2' || "$version" == '2.12.0' || "$version" == '2.12.1' || "$version" == '2.12.2' || "$version" == '2.12.3' || "$version" == '2.12.4' ]]; then
+            notes=(--notes 'Nexio signs the update manifest and checksums with its OpenPGP key. The Windows executables have no Authenticode signature.')
           fi
           gh release create "$RELEASE_TAG" --verify-tag --title "Nexio $version" --generate-notes "${channel[@]}" "${notes[@]}" \
-            Nexio-Setup.exe Nexio.exe "Nexio-$version.AppImage" "Nexio-$version.tar.gz" "Nexio-$version-mac.dmg" \
+            Nexio-Setup.exe Nexio.exe "Nexio-$version.AppImage" "Nexio-$version.tar.gz" \
             SHA256SUMS SHA256SUMS.asc update-manifest.json update-manifest.json.asc
