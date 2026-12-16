@@ -23,6 +23,9 @@ let gamingSidebar = null;
 let nxGamingJoinBannerTimer = null;
 let nxGamingTab = 'eagler'; // 'eagler' | 'roblox'
 let nxGamingMode = 'none'; // 'none' | 'host' | 'join'
+let nxHostStage = 'setup'; // 'setup' | 'waiting' (waiting for Eaglercraft Open-to-LAN code)
+let nxModsView = 'installed'; // 'installed' | 'browse'
+let nxAutoSharing = false;
 let nxActiveInvite = '';
 let nxActiveHostMeta = null;
 
@@ -55,7 +58,10 @@ const nxGamingDrawers = {
   modrinth: false,
   servers: false,
   robloxOffline: false,
-  hostAdvanced: false
+  hostAdvanced: false,
+  hostExtras: false,
+  hostManualCode: false,
+  modsCustom: false
 };
 
 const EAGLER_VERSION_META = {
@@ -298,7 +304,7 @@ function nxShowJoinBanner({ joinCode, relayUrl, worldName, hostName } = {}) {
         <span class="gjb-relay-url" title="${esc(relayUrl)}">${esc(relayUrl)}</span>
         <button type="button" class="btn sm gjb-copy-relay" aria-label="Copy relay URL">${icon('copy')}</button>
       </div>` : ''}
-      <p class="gjb-hint">Paste the code in <b>Multiplayer &rarr; Join Shared World</b>.</p>
+      <p class="gjb-hint">1. Click <b>Multiplayer &rarr; Join Shared World</b><br>2. Press <b>Ctrl+V</b> to paste the code &rarr; <b>Join</b>${relayUrl ? ' (relay synced automatically)' : ''}</p>
     </div>`;
 
   $('.gjb-close', el).onclick = nxDismissJoinBanner;
@@ -322,7 +328,7 @@ function nxShowJoinBanner({ joinCode, relayUrl, worldName, hostName } = {}) {
   nxGamingJoinBannerTimer = setTimeout(nxDismissJoinBanner, 25000);
 }
 
-function nxBuildEaglerLaunchUrl(baseUrl, { joinCode, relayUrl } = {}) {
+function nxBuildEaglerLaunchUrl(baseUrl) {
   const raw = String(baseUrl || '').trim();
   if (!raw) return raw;
   try {
@@ -333,8 +339,6 @@ function nxBuildEaglerLaunchUrl(baseUrl, { joinCode, relayUrl } = {}) {
         : (nxEaglerProfilesState.selectedVersion === '1.5.2' ? '1.5.2' : '1.8.8-wasm');
       const playUrl = new URL('https://eaglercraft.com/play/game');
       playUrl.searchParams.set('version', ver);
-      if (joinCode) playUrl.searchParams.set('joinWorld', String(joinCode).trim().toLowerCase());
-      if (relayUrl) playUrl.searchParams.set('relay', String(relayUrl).trim());
       playUrl.searchParams.set('launch', '1');
       return playUrl.toString();
     }
@@ -343,12 +347,11 @@ function nxBuildEaglerLaunchUrl(baseUrl, { joinCode, relayUrl } = {}) {
 }
 
 function nxCurrentWorldInstallOpts(worldNameOverride = '') {
-  const hasSkyBlockMod = (nxEaglerModsState.installed || []).some(m => m.id === 'skyblock-pack' && m.enabled);
-  const isSkyBlock = nxGamingDrafts.worldType === 'skyblock' || hasSkyBlockMod;
-  const fallbackName = isSkyBlock ? 'SkyBlock 2.1' : 'Survival with Friends';
+  const resolvedType = nxGamingDrafts.worldType || 'default';
+  const cleanName = String(worldNameOverride || nxGamingDrafts.worldName || '').trim();
   return {
-    worldType: isSkyBlock ? 'skyblock' : (nxGamingDrafts.worldType || 'default'),
-    worldName: (worldNameOverride || nxGamingDrafts.worldName || fallbackName).trim() || fallbackName,
+    worldType: resolvedType,
+    worldName: cleanName,
     version: nxEaglerProfilesState.selectedVersion,
     gamemode: nxGamingDrafts.gamemode || 'survival',
     difficulty: nxGamingDrafts.difficulty || 'normal',
@@ -359,14 +362,24 @@ function nxCurrentWorldInstallOpts(worldNameOverride = '') {
   };
 }
 
-function nxLaunchEaglercraft({ joinCode, relayUrl, worldName, hostName, forceNavigate = false } = {}) {
+async function nxLaunchEaglercraft({ joinCode, relayUrl, worldName, hostName, forceNavigate = false, installWorld = false } = {}) {
   const baseUrl = nxEaglerTargetUrl();
-  const url = nxBuildEaglerLaunchUrl(baseUrl, { joinCode, relayUrl });
+  const url = nxBuildEaglerLaunchUrl(baseUrl);
   const existing = nxFindEaglerTab(url);
-  if ((!joinCode || nxGamingDrafts.worldType === 'skyblock') && api.eagler?.installWorld) {
-    api.eagler.installWorld(nxCurrentWorldInstallOpts(worldName)).catch(() => {});
+  // Sync host relay into Eaglercraft's _eaglercraftX.r before booting/reloading for a join.
+  if (api.eagler?.prepareJoin) {
+    await api.eagler.prepareJoin(joinCode ? (relayUrl || '') : '').catch(() => {});
   }
-  const needsNav = Boolean(forceNavigate || joinCode || (existing && existing.url !== url && !String(existing.url || '').includes(`version=${nxEaglerProfilesState.selectedVersion}`)));
+  let installedFresh = false;
+  if (!joinCode && installWorld && api.eagler?.installWorld) {
+    const opts = nxCurrentWorldInstallOpts(worldName);
+    if (opts.worldName) {
+      const res = await api.eagler.installWorld(opts).catch(() => ({ ok: false }));
+      if (res?.installed || res?.pending) installedFresh = true;
+    }
+  }
+  // Reload an already-open Eaglercraft tab after installing a new world so WASM re-reads worlds_list.txt from IndexedDB.
+  const needsNav = Boolean(forceNavigate || installedFresh || (joinCode && relayUrl) || (existing && existing.url !== url && !String(existing.url || '').includes(`version=${nxEaglerProfilesState.selectedVersion}`)));
   if (existing && !needsNav) {
     activate(existing);
   } else if (existing && needsNav) {
@@ -764,6 +777,54 @@ function nxApplyEaglerState(state) {
   }
 }
 
+async function nxShareHostedWorld({ joinCode, relayUrl = '', worldNameOverride = '', auto = false } = {}) {
+  const cleanCode = String(joinCode || '').trim();
+  if (!/^[A-Za-z0-9_-]{3,24}$/.test(cleanCode)) {
+    if (!auto) toast('Open Eaglercraft → Esc → Open to LAN, then enter the 5-letter code.', 'err');
+    return false;
+  }
+  const worldOpts = nxCurrentWorldInstallOpts(worldNameOverride);
+  const worldName = worldOpts.worldName || 'Shared World';
+  if (worldOpts.worldName) nxGamingDrafts.worldName = worldOpts.worldName;
+  const effectiveRelay = String(relayUrl || nxGamingDrafts.capturedRelayUrl || nxEaglerState?.relayUrl || '').trim();
+  const enabledModsForInvite = (nxEaglerModsState.installed || [])
+    .filter(m => m.enabled)
+    .slice(0, 12)
+    .map(m => ({ id: m.id, s: m.modrinthSlug || '', n: m.name || '', u: m.sourceUrl || '' }));
+  const hostMeta = {
+    worldName,
+    joinCode: cleanCode,
+    relayUrl: effectiveRelay,
+    version: nxEaglerProfilesState.selectedVersion,
+    gamemode: nxGamingDrafts.gamemode,
+    difficulty: nxGamingDrafts.difficulty,
+    maxPlayers: nxGamingDrafts.maxPlayers,
+    renderDistance: nxGamingDrafts.renderDistance,
+    worldType: worldOpts.worldType,
+    pvp: nxGamingDrafts.pvp,
+    allowCheats: nxGamingDrafts.allowCheats,
+    keepInventory: nxGamingDrafts.keepInventory,
+    seed: nxGamingDrafts.seed,
+    motd: nxGamingDrafts.motd,
+    mods: enabledModsForInvite
+  };
+  try {
+    const invRes = await api.eagler.createInvite(hostMeta).catch(() => null);
+    if (invRes?.ok && invRes.invite) nxActiveInvite = invRes.invite;
+    nxActiveHostMeta = hostMeta;
+    const next = await api.eagler.setPresence({ status: 'hosting', ...hostMeta });
+    nxGamingDrafts.joinCode = '';
+    nxHostStage = 'setup';
+    nxGamingMode = 'host';
+    nxApplyEaglerState(next);
+    toast(auto ? `LAN code "${cleanCode}" detected! Click Copy Invite for Friends.` : `Hosting "${worldName}"! Share your invite with friends.`, 'ok', 5500);
+    return true;
+  } catch {
+    if (!auto) toast('Could not share world on LAN.', 'err');
+    return false;
+  }
+}
+
 if (typeof api !== 'undefined' && api?.eagler?.status) {
   api.eagler.status().then(nxApplyEaglerState).catch(() => {});
 }
@@ -771,13 +832,17 @@ if (typeof api !== 'undefined' && api?.on) {
   api.on('eagler:state', nxApplyEaglerState);
   api.on('eagler:client-event', ev => {
     if (!ev || typeof ev !== 'object') return;
-    if (ev.type === 'join-code' && typeof ev.code === 'string' && /^[a-z0-9]{5}$/i.test(ev.code)) {
-      const code = ev.code.toLowerCase();
-      if (nxGamingDrafts.joinCode !== code) {
-        nxGamingDrafts.joinCode = code;
-        const codeInp = gamingSidebar?.querySelector?.('[data-field="joinCode"]');
-        if (codeInp) codeInp.value = code;
-        toast(`Captured Eaglercraft LAN code "${code}" into Host panel!`, 'ok');
+    if (ev.type === 'join-code' && typeof ev.code === 'string' && /^[A-Za-z0-9_-]{3,24}$/.test(ev.code.trim())) {
+      const code = ev.code.trim();
+      const relayUrl = typeof ev.relayUrl === 'string' ? ev.relayUrl.trim() : '';
+      if (relayUrl) nxGamingDrafts.capturedRelayUrl = relayUrl;
+      if (nxEaglerState?.presence?.status === 'hosting' && nxEaglerState.presence.joinCode === code) return;
+      nxGamingDrafts.joinCode = code;
+      const codeInp = gamingSidebar?.querySelector?.('[data-field="joinCode"]');
+      if (codeInp) codeInp.value = code;
+      if (!nxAutoSharing) {
+        nxAutoSharing = true;
+        nxShareHostedWorld({ joinCode: code, relayUrl, auto: true }).finally(() => { nxAutoSharing = false; });
       }
     }
   });
@@ -1027,36 +1092,50 @@ function nxRenderHostModChipsHtml() {
   return `<div class="gs-mod-chips">${chips.join('')}</div>`;
 }
 
+const NX_WORLD_TILES = [
+  { type: 'default', emoji: '🌲', title: 'Survival', sub: 'Classic world' },
+  { type: 'flat', emoji: '🧱', title: 'Creative', sub: 'Flat build world' },
+  { type: 'skyblock', emoji: '🏝️', title: 'SkyBlock', sub: 'Original 2.1 map' },
+  { type: 'oneblock', emoji: '🟫', title: 'OneBlock', sub: 'One block island' },
+  { type: 'pvp-arena', emoji: '⚔️', title: 'PvP Duels', sub: 'Arena map' },
+  { type: 'bridge-pvp', emoji: '🌉', title: 'Bridge PvP', sub: 'SkyWars bridges' }
+];
+const NX_WORLD_DEFAULT_NAMES = {
+  default: 'Survival with Friends',
+  flat: 'Creative Build',
+  skyblock: 'SkyBlock 2.1',
+  oneblock: 'OneBlock SkyBlock',
+  'pvp-arena': 'PvP Duels Arena',
+  'bridge-pvp': 'Bridge PvP'
+};
+
 function nxRenderHostPanelHtml(st, isHosting) {
   if (isHosting) {
     const code = st.presence?.joinCode || '';
     const inviteStr = st.invite || nxActiveInvite || '';
     const summary = nxBuildHostSummary(st);
     return `<div class="gs-section gs-host-panel">
-      <div class="gs-sec-head">
-        <h4>Active Room Code</h4>
-        <span class="gs-pill active"><span class="gs-dot hosting" aria-hidden="true"></span>Hosting</span>
-      </div>
       <div class="gs-card gs-room-card">
-        <div class="gs-hosting-badge">
-          <div class="gs-hosting-info">
-            <strong>${esc(st.presence?.worldName || 'Shared World')}</strong>
-            <small>${esc(summary)}</small>
-          </div>
-          ${code ? `<code class="gs-code gs-room-5">${esc(code)}</code>` : ''}
+        <div class="gs-room-head">
+          <span class="gs-pill active"><span class="gs-dot hosting" aria-hidden="true"></span>Hosting</span>
+          <strong class="gs-room-world">${esc(st.presence?.worldName || 'Shared World')}</strong>
+          <small class="gs-muted">${esc(summary)}</small>
         </div>
-        ${inviteStr ? `<div class="gs-room-invite-box">
-          <span class="gs-sub-label">Shareable Room Code</span>
-          <code class="gs-room-invite-str" title="${esc(inviteStr)}">${esc(inviteStr)}</code>
-        </div>` : ''}
+        ${code ? `<div class="gs-room-bigcode" title="5-letter LAN code">${esc(code)}</div>` : ''}
+        <button type="button" class="btn primary wide gs-copy-invite">${icon('copy')}Copy Invite for Friends</button>
+        <p class="gs-muted gs-room-tip">Friends paste it in Nexio → <b>Join</b>. Their version, mods and relay are set up automatically.</p>
         <div class="gs-btn-row">
-          <button type="button" class="btn sm primary gs-copy-invite">${icon('copy')}Copy Invite Code</button>
-          <button type="button" class="btn sm gs-copy-cmds">${icon('terminal')}Copy Setup Commands</button>
-        </div>
-        <div class="gs-btn-row">
-          <button type="button" class="btn sm gs-copy-code">${icon('copy')}Copy 5-Letter Code</button>
+          <button type="button" class="btn sm gs-copy-code">${icon('copy')}Copy Code</button>
           <button type="button" class="btn sm danger gs-stop-host">Stop Hosting</button>
         </div>
+        <details class="gs-adv-details" data-drawer="hostExtras"${nxGamingDrawers.hostExtras ? ' open' : ''}>
+          <summary class="gs-adv-sum">Friend not using Nexio?</summary>
+          <div class="gs-adv-body">
+            <p class="gs-muted">In Eaglercraft they open <b>Multiplayer → Join Shared World</b> and type code <b class="gs-mono">${esc(code || '—')}</b>. Their relay list must include <span class="gs-mono">${esc(nxShortRelayHost(st.presence?.relayUrl || st.relayUrl || '') || 'the same relay')}</span>.</p>
+            ${inviteStr ? `<code class="gs-room-invite-str" title="${esc(inviteStr)}">${esc(inviteStr)}</code>` : ''}
+            <button type="button" class="btn sm wide gs-copy-cmds">${icon('terminal')}Copy World Rule Commands</button>
+          </div>
+        </details>
       </div>
     </div>`;
   }
@@ -1064,113 +1143,142 @@ function nxRenderHostPanelHtml(st, isHosting) {
   const d = nxGamingDrafts;
   const rd = Math.max(2, Math.min(16, Number(d.renderDistance) || 8));
   const worlds = nxEaglerProfilesState.worlds || [];
+  const waiting = nxHostStage === 'waiting';
+  const placeholderName = NX_WORLD_DEFAULT_NAMES[d.worldType] || 'Survival with Friends';
+  const activeTile = NX_WORLD_TILES.some(t => t.type === d.worldType) ? d.worldType : 'default';
+
+  const tilesHtml = NX_WORLD_TILES.map(t => `<button type="button" class="gs-wtile${activeTile === t.type ? ' on' : ''}" data-wtype="${esc(t.type)}" aria-pressed="${activeTile === t.type}">
+      <span class="gs-wtile-emoji" aria-hidden="true">${t.emoji}</span>
+      <span class="gs-wtile-title">${esc(t.title)}</span>
+      <span class="gs-wtile-sub">${esc(t.sub)}</span>
+    </button>`).join('');
+
+  const stepCls = n => {
+    const cur = waiting ? 2 : 1;
+    return n < cur ? ' done' : (n === cur ? ' cur' : '');
+  };
 
   return `<div class="gs-section gs-host-panel">
     <div class="gs-sec-head">
-      <h4>Host &amp; Configure World</h4>
+      <h4>Host a World</h4>
       <button type="button" class="icon-btn gs-close-mode" aria-label="Close host panel" title="Close">${icon('x')}</button>
     </div>
+    <ol class="gs-steps" aria-label="Hosting steps">
+      <li class="gs-step${stepCls(1)}"><span>1</span>Pick world</li>
+      <li class="gs-step${stepCls(2)}"><span>2</span>Open to LAN</li>
+      <li class="gs-step${stepCls(3)}"><span>3</span>Invite friends</li>
+    </ol>
     <div class="gs-card gs-host-card">
-      <div class="gs-form">
-        <input type="text" class="inp sm" data-field="worldName" value="${esc(d.worldName)}" placeholder="World name (e.g. Survival SMP)" aria-label="World name" maxlength="48">
-
-        <div class="gs-rd-block">
-          <div class="gs-rd-head">
-            <span class="gs-sub-label">Render Distance</span>
-            <strong class="gs-rd-val">${rd} chunks</strong>
-          </div>
-          <input type="range" class="gs-rd-slider" min="2" max="16" step="1" value="${rd}" aria-label="Render distance in chunks">
-          <div class="gs-rd-presets">
-            <button type="button" class="gs-chip-btn${rd === 6 ? ' on' : ''}" data-rd="6">School PC (6)</button>
-            <button type="button" class="gs-chip-btn${rd === 8 ? ' on' : ''}" data-rd="8">Balanced (8)</button>
-            <button type="button" class="gs-chip-btn${rd === 12 ? ' on' : ''}" data-rd="12">Far (12)</button>
+      ${waiting ? `<div class="gs-wait-box" role="status">
+          <div class="gs-wait-spin" aria-hidden="true"></div>
+          <div class="gs-wait-text">
+            <strong>Waiting for your LAN code…</strong>
+            <small>In Eaglercraft: <b>Singleplayer → “${esc(d.worldName || placeholderName)}” → Play</b>, then <b>Esc → Open to LAN → Start</b>. Nexio grabs the code automatically.</small>
           </div>
         </div>
-
-        <div class="gs-rules-grid">
-          <label class="gs-field-col">
-            <span class="gs-sub-label">Gamemode</span>
-            <select class="inp sm gs-host-gm" aria-label="Gamemode">
-              <option value="survival"${d.gamemode === 'survival' ? ' selected' : ''}>Survival</option>
-              <option value="creative"${d.gamemode === 'creative' ? ' selected' : ''}>Creative</option>
-              <option value="adventure"${d.gamemode === 'adventure' ? ' selected' : ''}>Adventure</option>
-              <option value="spectator"${d.gamemode === 'spectator' ? ' selected' : ''}>Spectator</option>
-            </select>
-          </label>
-          <label class="gs-field-col">
-            <span class="gs-sub-label">Difficulty</span>
-            <select class="inp sm gs-host-diff" aria-label="Difficulty">
-              <option value="peaceful"${d.difficulty === 'peaceful' ? ' selected' : ''}>Peaceful</option>
-              <option value="easy"${d.difficulty === 'easy' ? ' selected' : ''}>Easy</option>
-              <option value="normal"${d.difficulty === 'normal' ? ' selected' : ''}>Normal</option>
-              <option value="hard"${d.difficulty === 'hard' ? ' selected' : ''}>Hard</option>
-            </select>
-          </label>
-          <label class="gs-field-col">
-            <span class="gs-sub-label">Max Players</span>
-            <input type="number" class="inp sm gs-host-maxp" min="2" max="20" value="${Math.max(2, Math.min(20, Number(d.maxPlayers) || 8))}" aria-label="Max players">
-          </label>
-          <label class="gs-field-col">
-            <span class="gs-sub-label">World Type</span>
-            <select class="inp sm gs-host-wtype" aria-label="World Type">
-              <option value="default"${d.worldType === 'default' ? ' selected' : ''}>Default</option>
-              <option value="skyblock"${d.worldType === 'skyblock' ? ' selected' : ''}>SkyBlock (Void Island)</option>
-              <option value="flat"${d.worldType === 'flat' ? ' selected' : ''}>Flat</option>
-              <option value="amplified"${d.worldType === 'amplified' ? ' selected' : ''}>Amplified</option>
-              <option value="largebiomes"${d.worldType === 'largebiomes' ? ' selected' : ''}>Large Biomes</option>
-            </select>
-          </label>
-        </div>
-        ${d.worldType === 'skyblock' ? `<div class="gs-inline-row gs-skyblock-actions">
-          <button type="button" class="btn sm primary gs-skyblock-launch">Launch Void SkyBlock</button>
-          <button type="button" class="btn sm gs-skyblock-reset" title="Overwrite existing SkyBlock world with a fresh floating island">Reset Island</button>
-        </div>` : ''}
-
-        <div class="gs-toggle-chips">
-          <label class="gs-rule-chip${d.pvp ? ' on' : ''}">
-            <input type="checkbox" class="gs-rule-chk" data-rule="pvp"${d.pvp ? ' checked' : ''}>
-            <span>PvP</span>
-          </label>
-          <label class="gs-rule-chip${d.allowCheats ? ' on' : ''}">
-            <input type="checkbox" class="gs-rule-chk" data-rule="allowCheats"${d.allowCheats ? ' checked' : ''}>
-            <span>Allow Cheats</span>
-          </label>
-          <label class="gs-rule-chip${d.keepInventory ? ' on' : ''}">
-            <input type="checkbox" class="gs-rule-chk" data-rule="keepInventory"${d.keepInventory ? ' checked' : ''}>
-            <span>Keep Inventory</span>
-          </label>
-        </div>
-
-        <details class="gs-adv-details" data-drawer="hostAdvanced"${nxGamingDrawers.hostAdvanced ? ' open' : ''}>
-          <summary class="gs-adv-sum">Optional Advanced (Seed, MOTD, Presets)</summary>
+        <details class="gs-adv-details" data-drawer="hostManualCode"${nxGamingDrawers.hostManualCode ? ' open' : ''}>
+          <summary class="gs-adv-sum">Code not detected? Enter it manually</summary>
           <div class="gs-adv-body">
-            <input type="text" class="inp sm gs-mono" data-field="seed" value="${esc(d.seed)}" placeholder="World seed (optional)" aria-label="World seed" maxlength="64">
-            <input type="text" class="inp sm" data-field="motd" value="${esc(d.motd)}" placeholder="Server MOTD (optional)" aria-label="Server MOTD" maxlength="80">
-            ${worlds.length ? `<div class="gs-inline-row">
-              <select class="inp sm gs-host-preset-sel" aria-label="Load saved preset">
-                <option value="">Load saved preset…</option>
-                ${worlds.map(w => `<option value="${esc(w.id)}">${esc(w.name)} (${esc(w.version || '1.8.8')})</option>`).join('')}
-              </select>
-            </div>` : ''}
-            <button type="button" class="btn sm wide gs-host-save-preset">Save as Preset</button>
+            <div class="gs-inline-row">
+              <input type="text" class="inp sm gs-mono" data-field="joinCode" value="${esc(d.joinCode)}" placeholder="5-letter code" aria-label="LAN join code" maxlength="24">
+              <button type="button" class="btn sm primary gs-share-world">Share</button>
+            </div>
           </div>
         </details>
+        <div class="gs-btn-row">
+          <button type="button" class="btn sm gs-launch-host-btn">${icon('play')}Reopen Game</button>
+          <button type="button" class="btn sm gs-host-back">Change World</button>
+        </div>`
+      : `<div class="gs-wtile-grid" role="group" aria-label="World type">${tilesHtml}</div>
+        <label class="gs-field-col">
+          <span class="gs-sub-label">World Name <span aria-hidden="true" style="color:var(--accent)">*</span></span>
+          <input type="text" class="inp sm" data-field="worldName" value="${esc(d.worldName)}" placeholder="Enter world name (e.g. ${esc(placeholderName)})" aria-label="World name (required)" maxlength="48" required>
+        </label>
+        <button type="button" class="btn primary wide gs-launch-host-btn"${d.worldName.trim() ? '' : ' disabled'}>${icon('play')}Start World</button>
 
-        <div class="gs-sub-block">
-          <div class="gs-sub-label">Server / World Mods</div>
-          ${nxRenderHostModChipsHtml()}
-        </div>
+        <details class="gs-adv-details" data-drawer="hostAdvanced"${nxGamingDrawers.hostAdvanced ? ' open' : ''}>
+          <summary class="gs-adv-sum">More options</summary>
+          <div class="gs-adv-body">
+            <div class="gs-rules-grid">
+              <label class="gs-field-col">
+                <span class="gs-sub-label">Gamemode</span>
+                <select class="inp sm gs-host-gm" aria-label="Gamemode">
+                  <option value="survival"${d.gamemode === 'survival' ? ' selected' : ''}>Survival</option>
+                  <option value="creative"${d.gamemode === 'creative' ? ' selected' : ''}>Creative</option>
+                  <option value="adventure"${d.gamemode === 'adventure' ? ' selected' : ''}>Adventure</option>
+                  <option value="spectator"${d.gamemode === 'spectator' ? ' selected' : ''}>Spectator</option>
+                </select>
+              </label>
+              <label class="gs-field-col">
+                <span class="gs-sub-label">Difficulty</span>
+                <select class="inp sm gs-host-diff" aria-label="Difficulty">
+                  <option value="peaceful"${d.difficulty === 'peaceful' ? ' selected' : ''}>Peaceful</option>
+                  <option value="easy"${d.difficulty === 'easy' ? ' selected' : ''}>Easy</option>
+                  <option value="normal"${d.difficulty === 'normal' ? ' selected' : ''}>Normal</option>
+                  <option value="hard"${d.difficulty === 'hard' ? ' selected' : ''}>Hard</option>
+                </select>
+              </label>
+              <label class="gs-field-col">
+                <span class="gs-sub-label">Max Players</span>
+                <input type="number" class="inp sm gs-host-maxp" min="2" max="20" value="${Math.max(2, Math.min(20, Number(d.maxPlayers) || 8))}" aria-label="Max players">
+              </label>
+              <label class="gs-field-col">
+                <span class="gs-sub-label">Terrain</span>
+                <select class="inp sm gs-host-wtype" aria-label="Terrain type">
+                  ${['default', 'flat', 'amplified', 'largebiomes', 'skyblock', 'oneblock', 'pvp-arena', 'bridge-pvp'].map(v => {
+                    const labels = { default: 'Default', flat: 'Flat', amplified: 'Amplified', largebiomes: 'Large Biomes', skyblock: 'SkyBlock 2.1', oneblock: 'OneBlock', 'pvp-arena': 'PvP Arena', 'bridge-pvp': 'Bridge PvP' };
+                    return `<option value="${v}"${d.worldType === v ? ' selected' : ''}>${labels[v]}</option>`;
+                  }).join('')}
+                </select>
+              </label>
+            </div>
 
-        <div class="gs-sub-block gs-host-launch-block">
-          <div class="gs-sub-label">Open to LAN &amp; Share</div>
-          <p class="gs-muted">In Eaglercraft, press <b>Esc &rarr; Open to LAN</b> and paste the 5-letter code below.</p>
-          <input type="text" class="inp sm gs-mono" data-field="joinCode" value="${esc(d.joinCode)}" placeholder="5-letter code from Open to LAN" aria-label="LAN join code" maxlength="24">
-          <div class="gs-btn-row">
-            <button type="button" class="btn sm primary gs-share-world">${icon('lanHost')}Create &amp; Share Room Code</button>
-            <button type="button" class="btn sm gs-launch-host-btn">${icon('play')}Launch Game</button>
+            <div class="gs-rd-block">
+              <div class="gs-rd-head">
+                <span class="gs-sub-label">Render Distance</span>
+                <strong class="gs-rd-val">${rd} chunks</strong>
+              </div>
+              <input type="range" class="gs-rd-slider" min="2" max="16" step="1" value="${rd}" aria-label="Render distance in chunks">
+              <div class="gs-rd-presets">
+                <button type="button" class="gs-chip-btn${rd === 6 ? ' on' : ''}" data-rd="6">School PC (6)</button>
+                <button type="button" class="gs-chip-btn${rd === 8 ? ' on' : ''}" data-rd="8">Balanced (8)</button>
+                <button type="button" class="gs-chip-btn${rd === 12 ? ' on' : ''}" data-rd="12">Far (12)</button>
+              </div>
+            </div>
+
+            <div class="gs-toggle-chips">
+              <label class="gs-rule-chip${d.pvp ? ' on' : ''}">
+                <input type="checkbox" class="gs-rule-chk" data-rule="pvp"${d.pvp ? ' checked' : ''}>
+                <span>PvP</span>
+              </label>
+              <label class="gs-rule-chip${d.allowCheats ? ' on' : ''}">
+                <input type="checkbox" class="gs-rule-chk" data-rule="allowCheats"${d.allowCheats ? ' checked' : ''}>
+                <span>Allow Cheats</span>
+              </label>
+              <label class="gs-rule-chip${d.keepInventory ? ' on' : ''}">
+                <input type="checkbox" class="gs-rule-chk" data-rule="keepInventory"${d.keepInventory ? ' checked' : ''}>
+                <span>Keep Inventory</span>
+              </label>
+            </div>
+
+            <div class="gs-sub-block">
+              <div class="gs-sub-label">Mods for this world</div>
+              ${nxRenderHostModChipsHtml()}
+              <small class="gs-muted">Enabled mods are sent to friends with your invite.</small>
+            </div>
+
+            <input type="text" class="inp sm gs-mono" data-field="seed" value="${esc(d.seed)}" placeholder="World seed (optional)" aria-label="World seed" maxlength="64">
+            <input type="text" class="inp sm" data-field="motd" value="${esc(d.motd)}" placeholder="Server MOTD (optional)" aria-label="Server MOTD" maxlength="80">
+            ${worlds.length ? `<select class="inp sm gs-host-preset-sel" aria-label="Load saved preset">
+                <option value="">Load saved preset…</option>
+                ${worlds.map(w => `<option value="${esc(w.id)}">${esc(w.name)} (${esc(w.version || '1.8.8')})</option>`).join('')}
+              </select>` : ''}
+            <div class="gs-btn-row">
+              <button type="button" class="btn sm gs-host-save-preset">Save as Preset</button>
+              <button type="button" class="btn sm gs-skyblock-reset" title="Overwrite the saved world with a fresh copy">Reset Map</button>
+            </div>
           </div>
-        </div>
-      </div>
+        </details>`}
     </div>
   </div>`;
 }
@@ -1182,11 +1290,9 @@ function nxRenderJoinPanelHtml() {
       <button type="button" class="icon-btn gs-close-mode" aria-label="Close join panel" title="Close">${icon('x')}</button>
     </div>
     <div class="gs-card gs-form">
-      <p class="gs-muted">Paste a friend's <b>NEXIO-MC1:...</b> room code or 5-letter LAN code. Nexio auto-switches to their Minecraft version.</p>
-      <div class="gs-inline-row">
-        <input type="text" class="inp sm gs-mono" data-field="inviteInput" value="${esc(nxGamingDrafts.inviteInput)}" placeholder="NEXIO-MC1:... or 5-letter code" aria-label="Invite or join code">
-        <button type="button" class="btn sm primary gs-join-invite-btn">Join World</button>
-      </div>
+      <p class="gs-muted">Paste the invite your friend copied from Nexio. Version, mods and relay are matched automatically.</p>
+      <input type="text" class="inp sm gs-mono" data-field="inviteInput" value="${esc(nxGamingDrafts.inviteInput)}" placeholder="Paste invite (NEXIO-MC1:…) or 5-letter code" aria-label="Invite or join code">
+      <button type="button" class="btn primary wide gs-join-invite-btn">${icon('lanJoin')}Join Friend</button>
     </div>
   </div>`;
 }
@@ -1274,21 +1380,69 @@ function nxRenderModsDrawerHtml() {
       : `<p class="gs-muted">No mods available yet.</p>`;
   }
 
+  const ver = nxEaglerProfilesState.selectedVersion || '1.8.8';
+  const verLabel = ver === 'custom' ? 'All versions' : `MC ${ver}`;
+  const isBrowse = nxModsView === 'browse';
+
+  let browseHtml = '';
+  if (isBrowse) {
+    const ms = nxModrinthState;
+    let mrList = '';
+    if (ms.loading) {
+      mrList = `<p class="gs-muted" role="status">Searching Modrinth for ${esc(verLabel)}…</p>`;
+    } else if (ms.warning) {
+      mrList = `<p class="gs-muted">${esc(ms.warning)}</p>`;
+    } else if (!ms.loaded) {
+      mrList = `<p class="gs-muted">Search Modrinth mods for ${esc(verLabel)}.</p>`;
+    } else if (!ms.mods.length) {
+      mrList = `<p class="gs-muted">No Modrinth mods found for ${esc(verLabel)}.</p>`;
+    } else {
+      mrList = `<div class="gs-mod-list">${ms.mods.map(m => {
+        const iconUrl = nxSafeHttpUrl(m.iconUrl);
+        return `<div class="gs-mod-row">
+          ${iconUrl ? `<img class="gs-mr-ico" src="${esc(iconUrl)}" alt="" width="28" height="28" style="border-radius:6px;object-fit:cover;flex-shrink:0">` : ''}
+          <div class="gs-mod-info">
+            <div class="gs-mod-name-line">
+              <strong>${esc(m.title)}</strong>
+              <span class="gs-tag">${esc(m.downloadsText || '')}</span>
+            </div>
+            <small>${esc(m.description || '')}</small>
+          </div>
+          <div class="gs-mod-actions">
+            <button type="button" class="btn sm primary gs-mr-dl" data-mr-slug="${esc(m.slug)}" data-mr-title="${esc(m.title)}" title="Install mod for ${esc(verLabel)}">${(nxEaglerModsState.installed || []).some(im => im.modrinthSlug === m.slug) ? 'Installed ✓' : icon('download')}</button>
+            <button type="button" class="icon-btn gs-mr-open" data-mr-url="${esc(m.url)}" title="Open on Modrinth">${icon('globe')}</button>
+          </div>
+        </div>`;
+      }).join('')}</div>`;
+    }
+    browseHtml = `<div class="gs-inline-row">
+        <input type="search" class="inp sm" data-field="modrinthQuery" value="${esc(nxGamingDrafts.modrinthQuery)}" placeholder="Search Modrinth (${esc(verLabel)})…" aria-label="Search Modrinth mods">
+        <button type="button" class="btn sm primary gs-mr-search">Search</button>
+      </div>
+      ${mrList}`;
+  }
+
   return `<details class="gs-drawer" data-drawer="mods"${nxGamingDrawers.mods ? ' open' : ''}>
     <summary class="gs-drawer-sum">
-      <span class="gs-drawer-title">${icon('puzzle')}<span>Client Mods</span></span>
+      <span class="gs-drawer-title">${icon('puzzle')}<span>Mods</span></span>
       <span class="gs-drawer-meta">${esc(badgeText)}</span>
     </summary>
     <div class="gs-drawer-body">
-      ${listHtml}
-      <div class="gs-sub-block">
-        <div class="gs-sub-label">Install mod from URL</div>
-        <div class="gs-inline-row">
-          <input type="url" class="inp sm" data-field="modUrl" value="${esc(nxGamingDrafts.modUrl)}" placeholder="https://…/mod.js" aria-label="Install mod from URL">
-          <button type="button" class="btn sm primary gs-mod-install-url">Install</button>
-        </div>
-        <button type="button" class="btn sm wide gs-mod-import-file">${icon('upload')}Import .js file…</button>
+      <div class="gs-seg" role="tablist" aria-label="Mods view">
+        <button type="button" class="gs-seg-btn${!isBrowse ? ' on' : ''}" role="tab" aria-selected="${!isBrowse}" data-mods-view="installed">Installed (${installed.length})</button>
+        <button type="button" class="gs-seg-btn${isBrowse ? ' on' : ''}" role="tab" aria-selected="${isBrowse}" data-mods-view="browse">Modrinth · ${esc(verLabel)}</button>
       </div>
+      ${isBrowse ? browseHtml : `${listHtml}
+      <details class="gs-adv-details" data-drawer="modsCustom"${nxGamingDrawers.modsCustom ? ' open' : ''}>
+        <summary class="gs-adv-sum">Add custom .js mod or URL</summary>
+        <div class="gs-adv-body">
+          <div class="gs-inline-row">
+            <input type="url" class="inp sm" data-field="modUrl" value="${esc(nxGamingDrafts.modUrl)}" placeholder="https://…/mod.js" aria-label="Install mod from URL">
+            <button type="button" class="btn sm primary gs-mod-install-url">Install</button>
+          </div>
+          <button type="button" class="btn sm wide gs-mod-import-file">${icon('upload')}Import .js file…</button>
+        </div>
+      </details>`}
     </div>
   </details>`;
 }
@@ -1320,7 +1474,7 @@ function nxRenderModrinthDrawerHtml() {
           <small>${esc(m.description || '')}</small>
         </div>
         <div class="gs-mod-actions">
-          <button type="button" class="btn sm primary gs-mr-dl" data-mr-slug="${esc(m.slug)}" title="Download .jar from Modrinth">${icon('download')}</button>
+          <button type="button" class="btn sm primary gs-mr-dl" data-mr-slug="${esc(m.slug)}" data-mr-title="${esc(m.title)}" title="Install mod for ${esc(verLabel)}">${(nxEaglerModsState.installed || []).some(im => im.modrinthSlug === m.slug) ? 'Installed ✓' : icon('download')}</button>
           <button type="button" class="icon-btn gs-mr-open" data-mr-url="${esc(m.url)}" title="Open on Modrinth">${icon('globe')}</button>
         </div>
       </div>`;
@@ -1744,13 +1898,11 @@ function nxRenderGamingSidebar(panel, { resetScroll = false } = {}) {
       </div>`;
 
   const versionGridHtml = `<div class="gs-ver-wrap">
-      <div class="gs-sub-label">Minecraft Version</div>
-      <div class="gs-ver-grid" role="radiogroup" aria-label="Minecraft version">
+      <div class="gs-ver-grid gs-ver-compact" role="radiogroup" aria-label="Minecraft version">
         ${versionPills.map(v => {
           const active = selVer === v.id;
           return `<button type="button" class="gs-ver-pill${active ? ' on' : ''}" role="radio" aria-checked="${active}" data-ver-id="${esc(v.id)}" title="${esc(v.label)}">
             <span class="gs-ver-num">${esc(v.title)}</span>
-            ${v.badge ? `<span class="gs-ver-sub">${esc(v.badge)}</span>` : ''}
           </button>`;
         }).join('')}
       </div>
@@ -1768,46 +1920,39 @@ function nxRenderGamingSidebar(panel, { resetScroll = false } = {}) {
     ${nxRenderWarningsHtml(st)}
 
     <div class="gs-card gs-hero">
+      <label class="gs-name-row">
+        <span class="gs-name-lbl">Player</span>
+        <input type="text" class="inp sm gs-name-inp" data-field="playerName" value="${esc(st.playerName || '')}" placeholder="Player name" aria-label="Player name" maxlength="24">
+      </label>
+
       ${versionGridHtml}
 
       <div class="gs-action-pair">
         <button type="button" class="btn primary gs-mode-host-btn${showHostPanel ? ' active' : ''}" aria-expanded="${showHostPanel}">
-          ${icon('lanHost')}<span>${isHosting ? 'Hosting World' : 'Host to LAN'}</span>
+          ${icon('lanHost')}<span>${isHosting ? 'Hosting' : 'Host World'}</span>
         </button>
         <button type="button" class="btn gs-mode-join-btn${showJoinPanel ? ' active' : ''}" aria-expanded="${showJoinPanel}">
-          ${icon('lanJoin')}<span>Join with Code</span>
+          ${icon('lanJoin')}<span>Join Friend</span>
         </button>
       </div>
 
-      <button type="button" class="btn sm wide gs-play-btn">${icon('play')}Play Solo · Eaglercraft ${esc(selVerShort)}</button>
-
-      <div class="gs-hero-meta-row">
-        <label class="gs-name-row">
-          <span class="gs-name-lbl">Player</span>
-          <input type="text" class="inp sm gs-name-inp" data-field="playerName" value="${esc(st.playerName || '')}" placeholder="Player name" aria-label="Player name" maxlength="24">
-        </label>
-        <span class="gs-pill ${lanPillCls}">
-          <span class="gs-dot ${lanDotCls}" aria-hidden="true"></span>
-          <span>${esc(lanLabel)}</span>
-        </span>
-      </div>
+      <button type="button" class="btn sm wide gs-play-btn">${icon('play')}Play Solo · MC ${esc(selVerShort)}</button>
     </div>
 
     ${showHostPanel ? nxRenderHostPanelHtml(st, isHosting) : ''}
     ${showJoinPanel ? nxRenderJoinPanelHtml() : ''}
 
-    <div class="gs-section">
+    ${peers.length ? `<div class="gs-section">
       <div class="gs-sec-head">
-        <h4>Friends &amp; LAN Worlds</h4>
+        <h4>Friends on LAN</h4>
         <span class="gs-count">${peers.length}</span>
       </div>
       <div class="gs-peer-list">${peersHtml}</div>
-    </div>
+    </div>` : ''}
 
-    ${nxRenderNetworkDrawerHtml(st)}
     ${nxRenderModsDrawerHtml()}
-    ${nxRenderModrinthDrawerHtml()}
     ${nxRenderServersDrawerHtml()}
+    ${nxRenderNetworkDrawerHtml(st)}
   </div>
   <footer class="gs-footer">
     <button type="button" class="btn sm wide gs-open-beta">${icon('settings')}Beta Settings</button>
@@ -1943,13 +2088,15 @@ function nxRenderGamingSidebar(panel, { resetScroll = false } = {}) {
   // Wire Host & Configure World / Active Room Code Card
   if (isHosting) {
     $('.gs-copy-invite', panel).onclick = async () => {
-      let inviteStr = st.invite || nxActiveInvite;
+      let inviteStr = nxActiveInvite || st.invite;
       if (!inviteStr && api.eagler?.createInvite) {
         const res = await api.eagler.createInvite({
           worldName: st.presence?.worldName || 'Shared World',
           joinCode: st.presence?.joinCode || '',
           relayUrl: st.presence?.relayUrl || st.relayUrl,
-          version: st.presence?.version || nxActiveHostMeta?.version || nxEaglerProfilesState.selectedVersion
+          version: st.presence?.version || nxActiveHostMeta?.version || nxEaglerProfilesState.selectedVersion,
+          worldType: st.presence?.worldType || nxActiveHostMeta?.worldType || '',
+          mods: st.presence?.mods || nxActiveHostMeta?.mods || []
         }).catch(() => null);
         if (res?.ok && res.invite) {
           inviteStr = res.invite;
@@ -1958,7 +2105,7 @@ function nxRenderGamingSidebar(panel, { resetScroll = false } = {}) {
       }
       if (!inviteStr) return toast('No invite available to copy.', 'err');
       const ok = await nxCopyText(inviteStr);
-      toast(ok ? 'Invite code copied to clipboard!' : 'Could not copy invite.', ok ? 'ok' : 'err');
+      toast(ok ? 'Invite copied! Send it to friends to join.' : 'Could not copy invite.', ok ? 'ok' : 'err');
     };
     const copyCmdsBtn = $('.gs-copy-cmds', panel);
     if (copyCmdsBtn) {
@@ -1978,6 +2125,8 @@ function nxRenderGamingSidebar(panel, { resetScroll = false } = {}) {
       try {
         nxActiveInvite = '';
         nxActiveHostMeta = null;
+        nxHostStage = 'setup';
+        nxGamingMode = 'none';
         const next = await api.eagler.setPresence({ status: 'online' });
         nxApplyEaglerState(next);
         toast('Stopped hosting world.');
@@ -1990,10 +2139,54 @@ function nxRenderGamingSidebar(panel, { resetScroll = false } = {}) {
     const codeInp = $('[data-field="joinCode"]', panel);
     const seedInp = $('[data-field="seed"]', panel);
     const motdInp = $('[data-field="motd"]', panel);
-    if (worldInp) worldInp.addEventListener('input', () => { nxGamingDrafts.worldName = worldInp.value; });
+    const launchHostBtn = $('.gs-launch-host-btn', panel);
+    if (worldInp) {
+      worldInp.addEventListener('input', () => {
+        nxGamingDrafts.worldName = worldInp.value;
+        if (launchHostBtn && nxHostStage !== 'waiting') {
+          launchHostBtn.disabled = !worldInp.value.trim();
+        }
+      });
+    }
     if (codeInp) codeInp.addEventListener('input', () => { nxGamingDrafts.joinCode = codeInp.value; });
     if (seedInp) seedInp.addEventListener('input', () => { nxGamingDrafts.seed = seedInp.value; });
     if (motdInp) motdInp.addEventListener('input', () => { nxGamingDrafts.motd = motdInp.value; });
+
+    const selectWorldType = async type => {
+      if (!type) return;
+      nxGamingDrafts.worldType = type;
+      if (type === 'flat') nxGamingDrafts.gamemode = 'creative';
+      else if (['default', 'skyblock', 'oneblock', 'pvp-arena', 'bridge-pvp'].includes(type)) nxGamingDrafts.gamemode = 'survival';
+
+      // Keep skyblock-pack mod strictly in sync with SkyBlock/OneBlock world types so picking Survival never leaves SkyBlock mode on.
+      const isSkyBlockType = type === 'skyblock' || type === 'oneblock';
+      const sbMod = (nxEaglerModsState.installed || []).find(m => m.id === 'skyblock-pack');
+      if (isSkyBlockType) {
+        if (!sbMod && api.eagler?.modsInstallBuiltin) {
+          const res = await api.eagler.modsInstallBuiltin('skyblock-pack').catch(() => null);
+          if (res?.list) nxEaglerModsState = res.list;
+        } else if (sbMod && !sbMod.enabled && api.eagler?.modsToggle) {
+          const res = await api.eagler.modsToggle('skyblock-pack', true).catch(() => null);
+          if (!nxApplyModsResult(res)) await nxFetchEaglerMods(true);
+        }
+      } else if (sbMod && sbMod.enabled && api.eagler?.modsToggle) {
+        const res = await api.eagler.modsToggle('skyblock-pack', false).catch(() => null);
+        if (!nxApplyModsResult(res)) await nxFetchEaglerMods(true);
+      }
+      if (gamingSidebar && gamingSidebar.isConnected) nxRenderGamingSidebar(gamingSidebar);
+    };
+
+    $$('.gs-wtile', panel).forEach(tile => {
+      tile.onclick = () => selectWorldType(tile.dataset.wtype);
+    });
+
+    const hostBackBtn = $('.gs-host-back', panel);
+    if (hostBackBtn) {
+      hostBackBtn.onclick = () => {
+        nxHostStage = 'setup';
+        nxRenderGamingSidebar(panel);
+      };
+    }
 
     // Render Distance slider & preset chips
     const rdSlider = $('.gs-rd-slider', panel);
@@ -2020,63 +2213,35 @@ function nxRenderGamingSidebar(panel, { resetScroll = false } = {}) {
       const n = Math.max(2, Math.min(20, Math.round(Number(maxpInp.value) || 8)));
       nxGamingDrafts.maxPlayers = n;
     });
-    if (wtypeSel) wtypeSel.addEventListener('change', async () => {
-      nxGamingDrafts.worldType = wtypeSel.value;
-      if (wtypeSel.value === 'skyblock') {
-        if (!nxGamingDrafts.worldName.trim()) {
-          nxGamingDrafts.worldName = 'SkyBlock';
-          if (worldInp) worldInp.value = 'SkyBlock';
-        }
-        const hasSkyBlock = (nxEaglerModsState.installed || []).some(m => m.id === 'skyblock-pack' && m.enabled);
-        if (!hasSkyBlock && api.eagler?.modsInstallBuiltin) {
-          const res = await api.eagler.modsInstallBuiltin('skyblock-pack').catch(() => null);
-          if (res?.list) nxEaglerModsState = res.list;
-        }
-        toast('SkyBlock selected — real Void island will auto-install in Singleplayer.', 'ok');
-      }
-      if (gamingSidebar && gamingSidebar.isConnected) nxRenderGamingSidebar(gamingSidebar);
-    });
+    if (wtypeSel) wtypeSel.addEventListener('change', () => selectWorldType(wtypeSel.value));
 
     const sbLaunchBtn = $('.gs-skyblock-launch', panel);
     if (sbLaunchBtn) {
       sbLaunchBtn.onclick = async () => {
-        const wname = (worldInp?.value || nxGamingDrafts.worldName || 'SkyBlock').trim() || 'SkyBlock';
-        nxGamingDrafts.worldName = wname;
-        const res = await api.eagler?.installSkyBlockWorld?.({
-          worldName: wname,
-          version: nxEaglerProfilesState.selectedVersion,
-          gamemode: nxGamingDrafts.gamemode,
-          difficulty: nxGamingDrafts.difficulty,
-          allowCheats: nxGamingDrafts.allowCheats,
-          keepInventory: nxGamingDrafts.keepInventory,
-          seed: nxGamingDrafts.seed,
-          overwrite: false
-        }).catch(() => ({ ok: false }));
-        nxLaunchEaglercraft({ worldName: wname });
-        if (res?.installed) toast(`Void SkyBlock "${wname}" installed! Open Singleplayer to play.`, 'ok');
-        else if (res?.alreadyExists) toast(`Void SkyBlock "${wname}" is ready in Singleplayer.`, 'ok');
-        else if (res?.pending) toast(`Launching Eaglercraft — Void SkyBlock "${wname}" will auto-install.`, 'ok');
+        const opts = nxCurrentWorldInstallOpts(worldInp?.value);
+        nxGamingDrafts.worldName = opts.worldName;
+        const res = await api.eagler?.installWorld?.({ ...opts, overwrite: false }).catch(() => ({ ok: false }));
+        nxLaunchEaglercraft({ worldName: opts.worldName });
+        if (res?.installed) toast(`"${opts.worldName}" installed! Open Singleplayer → "${opts.worldName}".`, 'ok', 6000);
+        else if (res?.alreadyExists) toast(`"${opts.worldName}" is ready in Singleplayer!`, 'ok', 5000);
+        else if (res?.pending) toast(`Launching Eaglercraft — "${opts.worldName}" will auto-install in Singleplayer.`, 'ok', 6000);
       };
     }
 
     const sbResetBtn = $('.gs-skyblock-reset', panel);
     if (sbResetBtn) {
       sbResetBtn.onclick = async () => {
-        const wname = (worldInp?.value || nxGamingDrafts.worldName || 'SkyBlock').trim() || 'SkyBlock';
-        const res = await api.eagler?.installSkyBlockWorld?.({
-          worldName: wname,
-          version: nxEaglerProfilesState.selectedVersion,
-          gamemode: nxGamingDrafts.gamemode,
-          difficulty: nxGamingDrafts.difficulty,
-          allowCheats: nxGamingDrafts.allowCheats,
-          keepInventory: nxGamingDrafts.keepInventory,
-          seed: nxGamingDrafts.seed,
-          overwrite: true
-        }).catch(() => ({ ok: false, error: 'Could not reset island.' }));
+        const opts = nxCurrentWorldInstallOpts(worldInp?.value);
+        if (!opts.worldName) {
+          worldInp?.focus();
+          return toast('Enter the world name to reset first!', 'err');
+        }
+        const res = await api.eagler?.installWorld?.({ ...opts, overwrite: true }).catch(() => ({ ok: false, error: 'Could not reset map.' }));
         if (res?.ok) {
-          toast(res.pending ? `Fresh SkyBlock "${wname}" queued — open Eaglercraft to apply.` : `Reset "${wname}" to a fresh Void SkyBlock island!`, 'ok');
+          toast(res.pending ? `Fresh "${opts.worldName}" queued — open Eaglercraft to apply.` : `Reset "${opts.worldName}" to a fresh map!`, 'ok');
+          if (!res.pending) await nxLaunchEaglercraft({ forceNavigate: true });
         } else {
-          toast(res?.error || 'Could not reset SkyBlock island.', 'err');
+          toast(res?.error || 'Could not reset map.', 'err');
         }
       };
     }
@@ -2190,58 +2355,29 @@ function nxRenderGamingSidebar(panel, { resetScroll = false } = {}) {
       };
     });
 
-    const launchHostBtn = $('.gs-launch-host-btn', panel);
     if (launchHostBtn) {
-      launchHostBtn.onclick = () => {
-        const opts = nxCurrentWorldInstallOpts(worldInp?.value);
-        nxGamingDrafts.worldName = opts.worldName;
-        if (worldInp && !worldInp.value.trim()) worldInp.value = opts.worldName;
-        nxLaunchEaglercraft({ worldName: opts.worldName });
-        const modeLabel = opts.worldType === 'skyblock' ? 'SkyBlock 2.1 world' : 'World';
-        toast(`${modeLabel} "${opts.worldName}" synced into Eaglercraft! Open Singleplayer → "${opts.worldName}" (don't create a new world), then Esc → Open to LAN.`, 'ok', 7500);
+      launchHostBtn.onclick = async () => {
+        const chosenName = (worldInp?.value || nxGamingDrafts.worldName || '').trim();
+        if (!chosenName) {
+          worldInp?.focus();
+          return toast('Enter a world name first!', 'err');
+        }
+        nxGamingDrafts.worldName = chosenName;
+        nxHostStage = 'waiting';
+        launchHostBtn.disabled = true;
+        await nxLaunchEaglercraft({ worldName: chosenName, installWorld: true });
+        if (gamingSidebar && gamingSidebar.isConnected) nxRenderGamingSidebar(gamingSidebar);
+        toast(`"${chosenName}" installed! Open Singleplayer → "${chosenName}" → Esc → Open to LAN.`, 'ok', 6500);
       };
     }
 
     const shareWorld = async () => {
-      const worldOpts = nxCurrentWorldInstallOpts(worldInp?.value);
-      const worldName = worldOpts.worldName;
-      nxGamingDrafts.worldName = worldName;
-      const joinCode = (codeInp?.value || '').trim();
+      const joinCode = (codeInp?.value || nxGamingDrafts.joinCode || '').trim();
       if (!joinCode) {
         codeInp?.focus();
-        return toast('Open Eaglercraft → Pause → Open to LAN, then enter the 5-letter code.', 'err');
+        return toast('Open Eaglercraft → Esc → Open to LAN, then enter the 5-letter code.', 'err');
       }
-      api.eagler?.installWorld?.(worldOpts).catch(() => {});
-      const hostMeta = {
-        worldName,
-        joinCode,
-        relayUrl: st.relayUrl,
-        version: nxEaglerProfilesState.selectedVersion,
-        gamemode: nxGamingDrafts.gamemode,
-        difficulty: nxGamingDrafts.difficulty,
-        maxPlayers: nxGamingDrafts.maxPlayers,
-        renderDistance: nxGamingDrafts.renderDistance,
-        worldType: nxGamingDrafts.worldType,
-        pvp: nxGamingDrafts.pvp,
-        allowCheats: nxGamingDrafts.allowCheats,
-        keepInventory: nxGamingDrafts.keepInventory,
-        seed: nxGamingDrafts.seed,
-        motd: nxGamingDrafts.motd
-      };
-      try {
-        const invRes = await api.eagler.createInvite(hostMeta).catch(() => null);
-        if (invRes?.ok && invRes.invite) nxActiveInvite = invRes.invite;
-        nxActiveHostMeta = hostMeta;
-        const next = await api.eagler.setPresence({
-          status: 'hosting',
-          ...hostMeta
-        });
-        nxGamingDrafts.joinCode = '';
-        nxApplyEaglerState(next);
-        toast(`Hosting "${worldName}"! Share your Room Code with friends.`, 'ok');
-      } catch {
-        toast('Could not share world on LAN.', 'err');
-      }
+      await nxShareHostedWorld({ joinCode, worldNameOverride: worldInp?.value || '' });
     };
     const shareBtn = $('.gs-share-world', panel);
     if (shareBtn) shareBtn.onclick = shareWorld;
@@ -2266,6 +2402,12 @@ function nxRenderGamingSidebar(panel, { resetScroll = false } = {}) {
         if (parsed.version && parsed.version !== nxEaglerProfilesState.selectedVersion) {
           await nxSwitchEaglerVersion(parsed.version, { silent: true });
           toast(`Auto-switched to Eaglercraft ${nxFormatVersionShort(parsed.version)}`, 'ok');
+        }
+        if (Array.isArray(parsed.mods) && parsed.mods.length && api.eagler?.modsSyncInvite) {
+          toast(`Syncing ${parsed.mods.length} mod(s) from host…`);
+          const syncRes = await api.eagler.modsSyncInvite(parsed.mods, parsed.version || nxEaglerProfilesState.selectedVersion).catch(() => null);
+          if (syncRes?.list) nxEaglerModsState = syncRes.list;
+          if (syncRes?.synced) toast(`Auto-installed ${syncRes.synced} host mod(s) for ${nxFormatVersionShort(parsed.version || nxEaglerProfilesState.selectedVersion)}!`, 'ok');
         }
         nxGamingDrafts.inviteInput = '';
         inviteInp.value = '';
@@ -2489,15 +2631,18 @@ function nxRenderGamingSidebar(panel, { resetScroll = false } = {}) {
     };
   }
 
-  // Wire Modrinth Mods drawer
-  const mrDrawer = $('details[data-drawer="modrinth"]', panel);
-  if (mrDrawer) {
-    mrDrawer.addEventListener('toggle', () => {
-      if (mrDrawer.open && (!nxModrinthState.loaded || nxModrinthState.version !== (nxEaglerProfilesState.selectedVersion || '1.12.2'))) {
+  // Wire unified Mods view toggle (Installed vs Browse Modrinth)
+  $$('.gs-seg-btn[data-mods-view]', panel).forEach(btn => {
+    btn.onclick = () => {
+      const next = btn.dataset.modsView;
+      if (!next || next === nxModsView) return;
+      nxModsView = next;
+      nxRenderGamingSidebar(panel);
+      if (next === 'browse' && (!nxModrinthState.loaded || nxModrinthState.version !== (nxEaglerProfilesState.selectedVersion || '1.8.8'))) {
         nxFetchModrinthMods(false);
       }
-    });
-  }
+    };
+  });
   const mrInp = $('[data-field="modrinthQuery"]', panel);
   if (mrInp) {
     mrInp.addEventListener('input', () => { nxGamingDrafts.modrinthQuery = mrInp.value; });
@@ -2514,15 +2659,19 @@ function nxRenderGamingSidebar(panel, { resetScroll = false } = {}) {
   $$('.gs-mr-dl', panel).forEach(btn => {
     btn.onclick = async () => {
       const slug = btn.dataset.mrSlug;
-      if (!slug || !api.modrinth?.downloadUrl) return;
+      const title = btn.dataset.mrTitle || slug;
+      const ver = nxEaglerProfilesState.selectedVersion || '1.8.8';
+      if (!slug || !api.eagler?.modsInstallModrinth) return;
       btn.disabled = true;
+      btn.textContent = '…';
       try {
-        const res = await api.modrinth.downloadUrl(slug, nxEaglerProfilesState.selectedVersion || '1.12.2');
-        if (!res?.ok || !res.downloadUrl) return toast(res?.error || 'No downloadable file found for this version.', 'err');
-        createTab(res.downloadUrl, { background: true });
-        toast(`Downloading ${res.fileName || slug}…`, 'ok');
+        const res = await api.eagler.modsInstallModrinth({ slug, title, version: ver });
+        if (!res?.ok) return toast(res?.error || `No Modrinth build found for ${ver}.`, 'err');
+        if (!nxApplyModsResult(res)) await nxFetchEaglerMods(true);
+        else if (gamingSidebar && gamingSidebar.isConnected) nxRenderGamingSidebar(gamingSidebar);
+        toast(`Installed "${title}" for ${ver} — toggle it in World Setup or Client Mods!`, 'ok', 5000);
       } catch {
-        toast('Could not fetch Modrinth download link.', 'err');
+        toast('Could not install Modrinth mod.', 'err');
       } finally {
         if (btn.isConnected) btn.disabled = false;
       }

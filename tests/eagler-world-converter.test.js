@@ -9,8 +9,12 @@ const {
   readNbtBuffer,
   convertAnvilZipToEagler,
   generateConfiguredWorld,
+  generateOneBlockWorld,
+  generatePvpArenaWorld,
+  generateBridgePvpWorld,
   buildIndexedDbInstallScript
 } = require('../lib/eagler-world-converter');
+const { createInvite, parseInvite } = require('../lib/eagler-lan');
 const { encodeGzipNbt, nbt } = require('../lib/eagler-skyblock');
 
 function buildSingleChunkMca(chunkNbtBuf) {
@@ -106,9 +110,9 @@ test('convertAnvilZipToEagler converts 1.16+ Palette chunks and 1.8 Nether chunk
 
   const zipBuf = zip.toBuffer();
   for (const version of ['1.8.8', '1.12.2']) {
-    const bundle = convertAnvilZipToEagler(zipBuf, { version, worldName: 'SkyBlock 2.1', allowCheats: true, keepInventory: true });
-    assert.equal(bundle.files.length, 3);
-    assert.deepEqual(bundle.spawn, { x: 0, y: 66, z: -3 });
+    const bundle = convertAnvilZipToEagler(zipBuf, { version, worldName: 'SkyBlock 2.1', allowCheats: true, keepInventory: true, playerName: 'Kaffein' });
+    assert.equal(bundle.files.length, 4);
+    assert.deepEqual(bundle.spawn, { x: 0, y: 67, z: -3 });
     const level = readNbtBuffer(bundle.files[0].data).Data;
     assert.equal(level.LevelName, 'SkyBlock 2.1');
     assert.equal(level.generatorName, 'flat');
@@ -116,6 +120,11 @@ test('convertAnvilZipToEagler converts 1.16+ Palette chunks and 1.8 Nether chunk
     assert.equal(level.initialized, 1);
     assert.equal(level.allowCommands, 1);
     assert.equal(level.GameRules.keepInventory, 'true');
+    assert.equal(level.GameRules.spawnRadius, '0');
+    assert.equal(level.Player.SpawnForced, 1);
+    assert.equal(level.Player.SpawnY, 67);
+    const playerFile = bundle.files.find(f => f.path.endsWith('/player/kaffein.dat'));
+    assert.ok(playerFile);
 
     const owFile = bundle.files.find(f => f.path.includes('/level0/'));
     const netherFile = bundle.files.find(f => f.path.includes('/level-1/'));
@@ -154,4 +163,37 @@ test('generateConfiguredWorld creates level.dat matching Gaming tab settings', (
   assert.equal(level.initialized, 0);
   assert.equal(level.GameRules.keepInventory, 'true');
   assert.equal(level.RandomSeed, 123456n);
+});
+
+test('OneBlock, PvP Arena, and Bridge PvP generate valid void worlds with player spawn and chests', () => {
+  for (const [fn, expectedSource] of [
+    [generateOneBlockWorld, 'oneblock-skyblock'],
+    [generatePvpArenaWorld, 'pvp-duels-arena'],
+    [generateBridgePvpWorld, 'bridge-pvp']
+  ]) {
+    const b = fn({ version: '1.8.8', playerName: 'Kaffein' });
+    assert.equal(b.source, expectedSource);
+    assert.ok(b.chunkCount >= 1);
+    assert.ok(b.files.some(f => f.path.endsWith('/player/kaffein.dat')));
+    const ld = readNbtBuffer(b.files[0].data).Data;
+    assert.equal(ld.initialized, 1);
+    assert.equal(ld.Player.SpawnForced, 1);
+    assert.doesNotThrow(() => new vm.Script(buildIndexedDbInstallScript(b, { overwrite: false })));
+  }
+});
+
+test('createInvite and parseInvite round-trip host mods and worldType for friend auto-sync', () => {
+  const inv = createInvite({
+    worldName: 'PvP Night',
+    joinCode: 'abcde',
+    version: '1.8.8',
+    worldType: 'pvp-arena',
+    mods: [{ id: 'fps-hud', n: 'FPS HUD' }, { id: 'mr-sodium', s: 'sodium', n: 'Sodium' }]
+  });
+  assert.equal(inv.ok, true);
+  const parsed = parseInvite(inv.invite);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.worldType, 'pvp-arena');
+  assert.equal(parsed.mods.length, 2);
+  assert.equal(parsed.mods[1].s, 'sodium');
 });

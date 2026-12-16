@@ -13,6 +13,7 @@ const {
   isEaglerGameHostUrl,
   isEaglerPlayUrl,
   buildPlayerProfileScript,
+  buildRelayListScript,
   detectEaglerVersionFromUrl,
   SPAWN_X,
   SPAWN_Y,
@@ -209,4 +210,23 @@ test('detectEaglerVersionFromUrl and skyblock worldType sanitize cleanly', () =>
   assert.equal(detectEaglerVersionFromUrl('https://custom.local/client.html', '1.12.2'), '1.12.2');
   const preset = sanitizeWorldPreset({ name: 'SkyBlock', worldType: 'skyblock', version: '1.8.8' });
   assert.equal(preset.worldType, 'skyblock');
+});
+
+test('buildRelayListScript encodes primary relay + stock fallbacks into _eaglercraftX.r NBT', () => {
+  const script = buildRelayListScript('wss://relay.lax1dude.net/');
+  assert.doesNotThrow(() => new vm.Script(script));
+  const store = {};
+  const res = vm.runInNewContext(script, {
+    localStorage: { setItem: (k, v) => { store[k] = v; } }
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.relay, 'wss://relay.lax1dude.net/');
+  assert.ok(store['_eaglercraftX.r']);
+  assert.equal(store['EaglercraftX 1.8 WebAssembly__eaglercraftX.r'], store['_eaglercraftX.r']);
+  const decoded = readGzipNbt(Buffer.from(store['_eaglercraftX.r'], 'base64'));
+  assert.equal(decoded.relays[0].addr, 'wss://relay.lax1dude.net/');
+  assert.equal(decoded.relays[0].primary, 1);
+  assert.ok(decoded.relays.length >= 3);
+  assert.equal(decoded.relays[1].primary, 0);
+  assert.equal(buildRelayListScript('javascript:alert(1)'), '');
 });

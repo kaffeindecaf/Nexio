@@ -486,3 +486,32 @@ test('No-Admin mode is the default and legacy configs migrate without enabling L
   t.after(() => persisted.close());
   assert.equal(persisted.status().noAdminMode, false);
 });
+
+test('setPresence hosting preserves mods and worldType in status().invite and clears on stop', t => {
+  const dir = tempDir(t);
+  const lan = createEaglerLan({ dir, port: 0, disableSocket: true });
+  t.after(() => lan.close());
+
+  lan.install();
+  const st = lan.setPresence({
+    status: 'hosting',
+    worldName: 'SkyBlock Co-op',
+    joinCode: 'abc12',
+    relayUrl: 'wss://relay.lax1dude.net/',
+    version: '1.8.8',
+    worldType: 'skyblock',
+    mods: [{ id: 'skyblock-pack', n: 'SkyBlock Co-op Pack' }]
+  });
+  assert.ok(st.invite.startsWith('NEXIO-MC1:'));
+  const parsed = parseInvite(st.invite);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.joinCode, 'abc12');
+  assert.equal(parsed.relayUrl, 'wss://relay.lax1dude.net/');
+  assert.equal(parsed.worldType, 'skyblock');
+  assert.deepEqual(parsed.mods, [{ id: 'skyblock-pack', n: 'SkyBlock Co-op Pack' }]);
+
+  const stopped = lan.setPresence({ status: 'online' });
+  assert.equal(stopped.invite, '');
+  assert.equal(stopped.presence.worldType, '');
+  assert.deepEqual(stopped.presence.mods, []);
+});

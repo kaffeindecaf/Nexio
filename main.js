@@ -39,8 +39,8 @@ const { isAllowedWebviewUrl, isAllowedTabUrl, isAllowedExternalUrl } = require('
 const { createEaglerLan } = require('./lib/eagler-lan');
 const { createEaglerMods } = require('./lib/eagler-mods');
 const { createEaglerProfiles } = require('./lib/eagler-profiles');
-const { isEaglerGameHostUrl, isEaglerPlayUrl, buildPlayerProfileScript, detectEaglerVersionFromUrl } = require('./lib/eagler-skyblock');
-const { prepareSkyBlockWorld, generateConfiguredWorld, buildIndexedDbInstallScript } = require('./lib/eagler-world-converter');
+const { isEaglerGameHostUrl, isEaglerPlayUrl, buildPlayerProfileScript, buildRelayListScript, detectEaglerVersionFromUrl } = require('./lib/eagler-skyblock');
+const { prepareSkyBlockWorld, generateConfiguredWorld, generateOneBlockWorld, generatePvpArenaWorld, generateBridgePvpWorld, buildIndexedDbInstallScript } = require('./lib/eagler-world-converter');
 const { createRobloxFriends } = require('./lib/roblox-friends');
 const { createModrinthClient } = require('./lib/modrinth');
 
@@ -652,6 +652,8 @@ async function injectIntoPage(wc) {
 }
 
 let pendingWorldInstall = null;
+// Relay the next joined Shared World lives on (from a friend's NEXIO-MC1 invite).
+let pendingJoinRelay = '';
 
 function isEaglerClientPage(url) {
   if (!url || !eaglerLan) return false;
@@ -701,25 +703,38 @@ async function installWorldIntoWebContents(wc, opts = {}) {
   const url = wc.getURL();
   const fallbackVersion = eaglerProfiles?.getState?.()?.selectedVersion || '1.8.8';
   const version = opts.version || detectEaglerVersionFromUrl(url, fallbackVersion);
-  const hasSkyBlockMod = Boolean(eaglerMods?.enabledScripts?.().some(m => m.id === 'skyblock-pack'));
-  const isSkyBlock = opts.worldType === 'skyblock' || opts.skyblock === true || hasSkyBlockMod;
+  // World Type is always the single source of truth — never let skyblock-pack silently hijack Survival/Flat worlds.
+  const explicitType = typeof opts.worldType === 'string' && opts.worldType.trim() ? opts.worldType.trim() : (opts.skyblock === true ? 'skyblock' : 'default');
+  const resolvedType = explicitType;
+  const cleanName = typeof opts.worldName === 'string' ? opts.worldName.trim() : '';
+  if (!cleanName) return { ok: false, error: 'World name is required' };
   const worldOpts = {
     version,
-    worldName: opts.worldName || (isSkyBlock ? 'SkyBlock 2.1' : 'Survival with Friends'),
+    worldName: cleanName,
     gamemode: opts.gamemode || 'survival',
     difficulty: opts.difficulty || 'normal',
-    worldType: isSkyBlock ? 'skyblock' : (opts.worldType || 'default'),
+    worldType: resolvedType,
     allowCheats: Boolean(opts.allowCheats),
     keepInventory: Boolean(opts.keepInventory),
-    seed: opts.seed || ''
+    seed: opts.seed || '',
+    playerName: eaglerLan?.status?.()?.playerName || ''
   };
-  const mapsCacheDir = path.join(app.getPath('userData'), 'eaglercraft', 'maps');
-  const bundle = isSkyBlock
-    ? await prepareSkyBlockWorld(mapsCacheDir, worldOpts)
-    : generateConfiguredWorld(worldOpts);
-  const script = buildIndexedDbInstallScript(bundle, { overwrite: Boolean(opts.overwrite) });
-  // Write to the actual game-host origin (support.eaglercraft.net/game-host) when present!
+  // On eaglercraft.com wrapper pages, IndexedDB MUST be written inside support.eaglercraft.net/game-host.
+  // If that iframe isn't mounted yet, queue pendingWorldInstall instead of writing to the wrong origin!
   const { gameHostFrames, otherFrames } = eaglerTargetFrames(wc);
+  const isComWrapper = /^https?:\/\/(?:www\.)?eaglercraft\.com\//i.test(url);
+  if (isComWrapper && !gameHostFrames.length) {
+    pendingWorldInstall = { ...worldOpts, overwrite: Boolean(opts.overwrite) };
+    return { ok: true, pending: true, worldName: worldOpts.worldName, worldType: resolvedType };
+  }
+  const mapsCacheDir = path.join(app.getPath('userData'), 'eaglercraft', 'maps');
+  let bundle;
+  if (resolvedType === 'skyblock') bundle = await prepareSkyBlockWorld(mapsCacheDir, worldOpts);
+  else if (resolvedType === 'oneblock') bundle = generateOneBlockWorld(worldOpts);
+  else if (resolvedType === 'pvp-arena') bundle = generatePvpArenaWorld(worldOpts);
+  else if (resolvedType === 'bridge-pvp') bundle = generateBridgePvpWorld(worldOpts);
+  else bundle = generateConfiguredWorld(worldOpts);
+  const script = buildIndexedDbInstallScript(bundle, { overwrite: Boolean(opts.overwrite) });
   const preferred = gameHostFrames.length ? gameHostFrames : otherFrames;
   let lastResult = { ok: false, error: 'No Eaglercraft frame available' };
   for (const frame of preferred) {
@@ -745,14 +760,79 @@ const EAGLER_CLIENT_BRIDGE_CODE = `(() => {
     if (screen) emit({ type: 'screen', screen });
   });
   let lastCode = '';
+  // Eaglercraft draws its GUI on a canvas, so the Open-to-LAN code never shows up
+  // in the DOM. Watch the Shared World relay WebSocket instead: the host sends a
+  // handshake (packet 0x00, type 1 = server) and the relay answers with the code.
+  const toBytes = data => {
+    try {
+      if (data instanceof ArrayBuffer) return new Uint8Array(data);
+      if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    } catch {}
+    return null;
+  };
+  const isCodeChar = c => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 45 || c === 95;
+  const readCodeAt = (b, o) => {
+    const len = b[o];
+    if (len < 3 || len > 24 || o + 1 + len > b.length) return '';
+    let s = '';
+    for (let i = 0; i < len; i++) {
+      const c = b[o + 1 + i];
+      if (!isCodeChar(c)) return '';
+      s += String.fromCharCode(c);
+    }
+    return s;
+  };
+  const parseRelayCode = b => {
+    if (!b || b.length < 4 || b[0] !== 0) return '';
+    const strict = readCodeAt(b, 3);
+    if (strict) return strict;
+    for (let o = 1; o < Math.min(10, b.length); o++) {
+      const len = b[o];
+      if (o + 1 + len === b.length) {
+        const s = readCodeAt(b, o);
+        if (s) return s;
+      }
+    }
+    return '';
+  };
+  const emitCode = (code, relayUrl, source) => {
+    if (!code || code === lastCode) return;
+    lastCode = code;
+    emit({ type: 'join-code', code, relayUrl: String(relayUrl || '').slice(0, 256), source });
+  };
+  try {
+    const seen = new WeakSet();
+    const origSend = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (data) {
+      try {
+        if (!seen.has(this)) {
+          seen.add(this);
+          const b = toBytes(data);
+          if (b && b.length >= 4 && b[0] === 0 && b[1] === 1) {
+            const sock = this;
+            let tries = 0;
+            const onMsg = ev => {
+              if (++tries > 3) { sock.removeEventListener('message', onMsg); return; }
+              const handle = bytes => {
+                const code = parseRelayCode(bytes);
+                if (code) { sock.removeEventListener('message', onMsg); emitCode(code, sock.url, 'relay'); }
+              };
+              const d = ev && ev.data;
+              if (typeof Blob !== 'undefined' && d instanceof Blob) d.arrayBuffer().then(x => handle(new Uint8Array(x))).catch(() => {});
+              else handle(toBytes(d));
+            };
+            sock.addEventListener('message', onMsg);
+          }
+        }
+      } catch {}
+      return origSend.apply(this, arguments);
+    };
+  } catch {}
   const scanForJoinCode = () => {
     try {
       const text = (document.body?.innerText || '').slice(0, 4000);
-      const m = text.match(/(?:join\\s*code|invite\\s*code|shared\\s*world\\s*code)\\s*[:#]?\\s*([a-z0-9]{5})/i);
-      if (m && m[1] && m[1].toLowerCase() !== lastCode) {
-        lastCode = m[1].toLowerCase();
-        emit({ type: 'join-code', code: lastCode });
-      }
+      const m = text.match(/(?:join code|invite code|shared world code)[:# ]*([a-z0-9]{5})/i);
+      if (m && m[1]) emitCode(m[1].toLowerCase(), '', 'dom');
     } catch {}
   };
   setInterval(scanForJoinCode, 2500);
@@ -773,27 +853,25 @@ async function injectEaglerMods(wc) {
     if (isComWrapper && !gameHostFrames.length) return;
     const targetFrames = gameHostFrames.length ? gameHostFrames : otherFrames;
 
-    const scripts = eaglerMods.enabledScripts();
-    const hasSkyBlockMod = scripts.some(mod => mod.id === 'skyblock-pack');
-    const activeWorld = eaglerProfiles?.getState?.()?.worlds?.find(w => w.worldType === 'skyblock');
-    if (pendingWorldInstall || hasSkyBlockMod || activeWorld) {
-      const installOpts = pendingWorldInstall || {
-        worldType: 'skyblock',
-        worldName: activeWorld?.name || 'SkyBlock 2.1',
-        gamemode: activeWorld?.gamemode || 'survival',
-        difficulty: activeWorld?.difficulty || 'normal',
-        allowCheats: activeWorld?.allowCheats,
-        keepInventory: activeWorld?.keepInventory,
-        seed: activeWorld?.seed || '',
-        overwrite: false
-      };
-      pendingWorldInstall = null;
-      try { await installWorldIntoWebContents(wc, installOpts); }
-      catch (err) { log('Eaglercraft world auto-install failed:', err?.message || err); }
-    }
+    // Inject the relay bridge first so the Open-to-LAN handshake is never missed.
     for (const frame of targetFrames) {
       if (wc.isDestroyed() || frame.detached) continue;
       try { await frame.executeJavaScript(EAGLER_CLIENT_BRIDGE_CODE, false); } catch { }
+    }
+    if (pendingJoinRelay) {
+      const relayScript = buildRelayListScript(pendingJoinRelay);
+      for (const frame of targetFrames) {
+        if (!relayScript || wc.isDestroyed() || frame.detached) continue;
+        try { await frame.executeJavaScript(relayScript, false); } catch { }
+      }
+    }
+
+    const scripts = eaglerMods.enabledScripts();
+    if (pendingWorldInstall) {
+      const installOpts = pendingWorldInstall;
+      pendingWorldInstall = null;
+      try { await installWorldIntoWebContents(wc, installOpts); }
+      catch (err) { log('Eaglercraft world auto-install failed:', err?.message || err); }
     }
     for (const mod of scripts) {
       if (wc.isDestroyed()) return;
@@ -2544,7 +2622,12 @@ let eaglerProfiles = null;
 let robloxFriends = null;
 let modrinth = null;
 handle('eagler:status', e => privateShells.has(e.sender) || !eaglerLan ? null : eaglerLan.status());
-handle('eagler:install', e => privateShells.has(e.sender) || !eaglerLan || !profileWritable ? null : eaglerLan.install());
+handle('eagler:install', e => {
+  if (privateShells.has(e.sender) || !eaglerLan || !profileWritable) return null;
+  const st = eaglerLan.install();
+  try { eaglerMods?.installDefaultPopularMods?.(); } catch { }
+  return st;
+});
 handle('eagler:uninstall', e => privateShells.has(e.sender) || !eaglerLan || !profileWritable ? null : eaglerLan.uninstall());
 handle('eagler:configure', (e, patch) => {
   if (privateShells.has(e.sender) || !eaglerLan || !profileWritable) return null;
@@ -2561,6 +2644,26 @@ handle('eagler:configure', (e, patch) => {
 handle('eagler:presence', (e, state) => privateShells.has(e.sender) || !eaglerLan ? null : eaglerLan.setPresence(state));
 handle('eagler:create-invite', (e, payload) => privateShells.has(e.sender) || !eaglerLan ? { error: 'Unavailable' } : eaglerLan.createInvite(payload));
 handle('eagler:parse-invite', (e, text) => privateShells.has(e.sender) || !eaglerLan ? { error: 'Unavailable' } : eaglerLan.parseInvite(text));
+handle('eagler:prepare-join', async (e, relayUrl = '') => {
+  if (privateShells.has(e.sender)) return { ok: false, error: 'Unavailable' };
+  const raw = typeof relayUrl === 'string' ? relayUrl.trim() : '';
+  pendingJoinRelay = /^wss?:\/\/[^\s"'<>]{1,250}$/i.test(raw) ? raw : '';
+  if (pendingJoinRelay) {
+    const relayScript = buildRelayListScript(pendingJoinRelay);
+    if (relayScript) {
+      for (const wc of webContents.getAllWebContents()) {
+        if (!wc.isDestroyed() && wc.getType() === 'webview' && wc.hostWebContents === e.sender && isEaglerClientPage(wc.getURL())) {
+          const { all } = eaglerTargetFrames(wc);
+          for (const frame of all) {
+            if (wc.isDestroyed() || frame.detached) continue;
+            try { await frame.executeJavaScript(relayScript, false); } catch { }
+          }
+        }
+      }
+    }
+  }
+  return { ok: true, relay: pendingJoinRelay };
+});
 handle('eagler:diagnose', e => privateShells.has(e.sender) || !eaglerLan ? null : eaglerLan.diagnose());
 handle('eagler:download-client', (e, url) => privateShells.has(e.sender) || !eaglerLan || !profileWritable ? { error: 'Unavailable' } : eaglerLan.downloadClient(url));
 handle('eagler:add-peer', (e, ip) => privateShells.has(e.sender) || !eaglerLan || !profileWritable ? null : eaglerLan.addDirectPeer(ip));
@@ -2568,6 +2671,61 @@ handle('eagler:remove-peer', (e, ip) => privateShells.has(e.sender) || !eaglerLa
 handle('eagler:mods-list', e => privateShells.has(e.sender) || !eaglerMods ? { catalog: [], installed: [] } : eaglerMods.list());
 handle('eagler:mods-install-builtin', (e, id) => privateShells.has(e.sender) || !eaglerMods || !profileWritable ? { error: 'Unavailable' } : eaglerMods.installBuiltin(id));
 handle('eagler:mods-install-url', (e, url) => privateShells.has(e.sender) || !eaglerMods || !profileWritable ? { error: 'Unavailable' } : eaglerMods.installFromUrl(url));
+handle('eagler:mods-install-modrinth', async (e, opts = {}) => {
+  if (privateShells.has(e.sender) || !eaglerMods || !modrinth || !profileWritable) return { error: 'Unavailable' };
+  const slug = typeof opts?.slug === 'string' ? opts.slug.trim() : '';
+  const version = typeof opts?.version === 'string' && opts.version.trim()
+    ? opts.version.trim()
+    : (eaglerProfiles?.getState?.()?.selectedVersion || '1.8.8');
+  if (!slug) return { error: 'Missing Modrinth project slug' };
+  const dl = await modrinth.getDownloadUrl(slug, version);
+  if (!dl?.ok) return { error: dl?.error || 'Could not resolve Modrinth download for ' + version };
+  const res = await eaglerMods.installFromModrinth({
+    slug,
+    title: opts?.title || slug,
+    version: dl.versionNumber || version,
+    mcVersion: version,
+    fileName: dl.fileName,
+    downloadUrl: dl.downloadUrl
+  });
+  if (res?.ok) {
+    for (const wc of webContents.getAllWebContents()) {
+      if (!wc.isDestroyed() && wc.getType() === 'webview' && wc.hostWebContents === e.sender && isEaglerClientPage(wc.getURL())) {
+        void injectEaglerMods(wc);
+      }
+    }
+  }
+  return res;
+});
+handle('eagler:mods-sync-invite', async (e, mods = [], version = '') => {
+  if (privateShells.has(e.sender) || !eaglerMods || !profileWritable) return { ok: false, synced: 0 };
+  const list = Array.isArray(mods) ? mods : [];
+  const mcVer = typeof version === 'string' && version.trim()
+    ? version.trim()
+    : (eaglerProfiles?.getState?.()?.selectedVersion || '1.8.8');
+  let synced = 0;
+  for (const item of list.slice(0, 12)) {
+    try {
+      if (item?.s && modrinth) {
+        const dl = await modrinth.getDownloadUrl(item.s, mcVer);
+        if (dl?.ok) {
+          const r = await eaglerMods.installFromModrinth({
+            slug: item.s, title: item.n || item.s, version: dl.versionNumber || mcVer,
+            mcVersion: mcVer, fileName: dl.fileName, downloadUrl: dl.downloadUrl
+          });
+          if (r?.ok) synced++;
+        }
+      } else if (item?.id && eaglerMods.list().catalog.some(b => b.id === item.id)) {
+        const r = eaglerMods.installBuiltin(item.id);
+        if (r?.ok) { eaglerMods.toggle(item.id, true); synced++; }
+      } else if (item?.u) {
+        const r = await eaglerMods.installFromUrl(item.u);
+        if (r?.ok) synced++;
+      }
+    } catch { /* skip single mod error */ }
+  }
+  return { ok: true, synced, list: eaglerMods.list() };
+});
 handle('eagler:mods-toggle', (e, id, enabled) => privateShells.has(e.sender) || !eaglerMods || !profileWritable ? { catalog: [], installed: [] } : eaglerMods.toggle(id, enabled));
 handle('eagler:mods-remove', (e, id) => privateShells.has(e.sender) || !eaglerMods || !profileWritable ? { catalog: [], installed: [] } : eaglerMods.remove(id));
 handle('eagler:mods-import-file', async e => {
@@ -2601,11 +2759,14 @@ handle('eagler:save-world', (e, world) => privateShells.has(e.sender) || !eagler
 handle('eagler:remove-world', (e, id) => privateShells.has(e.sender) || !eaglerProfiles || !profileWritable ? null : eaglerProfiles.removeWorld(id));
 async function handleInstallEaglerWorld(e, opts = {}) {
   if (privateShells.has(e.sender) || !eaglerLan) return { ok: false, error: 'Unavailable' };
-  const hasSkyBlockMod = Boolean(eaglerMods?.enabledScripts?.().some(m => m.id === 'skyblock-pack'));
-  const isSkyBlock = opts?.worldType === 'skyblock' || opts?.skyblock === true || hasSkyBlockMod;
+  const resolvedType = typeof opts?.worldType === 'string' && opts.worldType.trim()
+    ? opts.worldType.trim()
+    : (opts?.skyblock === true ? 'skyblock' : 'default');
+  const cleanName = typeof opts?.worldName === 'string' ? opts.worldName.trim() : '';
+  if (!cleanName) return { ok: false, error: 'Please enter a world name first.' };
   const cleanOpts = {
-    worldType: isSkyBlock ? 'skyblock' : (typeof opts?.worldType === 'string' ? opts.worldType : 'default'),
-    worldName: typeof opts?.worldName === 'string' && opts.worldName.trim() ? opts.worldName.trim() : (isSkyBlock ? 'SkyBlock 2.1' : 'Survival with Friends'),
+    worldType: resolvedType,
+    worldName: cleanName,
     version: typeof opts?.version === 'string' && opts.version.trim() ? opts.version.trim() : undefined,
     gamemode: typeof opts?.gamemode === 'string' ? opts.gamemode : 'survival',
     difficulty: typeof opts?.difficulty === 'string' ? opts.difficulty : 'normal',
@@ -2629,6 +2790,10 @@ async function handleInstallEaglerWorld(e, opts = {}) {
   for (const wc of openClients) {
     result = await installWorldIntoWebContents(wc, cleanOpts);
     if (result.ok) break;
+  }
+  if (!result.ok) {
+    pendingWorldInstall = cleanOpts;
+    return { ok: true, pending: true, worldName: cleanOpts.worldName, worldType: cleanOpts.worldType };
   }
   return result;
 }
