@@ -238,6 +238,8 @@ test('canUseLan() === false disables LAN discovery and refreshNetwork toggles it
   });
   t.after(() => lan.close());
 
+  // LAN discovery is opt-in; explicitly leave No-Admin mode.
+  lan.configure({ noAdminMode: false });
   lan.install();
   await new Promise(resolve => setTimeout(resolve, 40));
   assert.equal(lan.status().installed, true);
@@ -358,7 +360,11 @@ test('diagnose() repairs corrupt config, fails over relays, and emits warnings',
   assert.ok(codes.has('config_repaired'));
   assert.ok(codes.has('relay_failover'));
   assert.ok(codes.has('client_unreachable'));
-  assert.ok(codes.has('lan_paused_proxy'));
+  assert.ok(codes.has('no_admin_mode'));
+
+  // Leaving No-Admin mode while a proxy/VPN is active pauses LAN discovery.
+  const paused = lan.configure({ noAdminMode: false });
+  assert.ok(paused.warnings.some(w => w.code === 'lan_paused_proxy'));
 });
 
 test('downloadClient() saves valid HTML atomically and rejects invalid/non-HTML payloads', async t => {
@@ -447,4 +453,36 @@ test('noAdminMode skips UDP socket binding, persists, and emits info notice', as
   assert.equal(reloaded.status().noAdminMode, false);
   assert.equal(reloaded.status().lanActive, true);
   assert.equal(reloaded.status().warnings.some(w => w.code === 'no_admin_mode'), false);
+});
+
+test('No-Admin mode is the default and legacy configs migrate without enabling LAN discovery', t => {
+  const dir = tempDir(t);
+  const fresh = createEaglerLan({ dir, port: 0, disableSocket: true });
+  t.after(() => fresh.close());
+  assert.equal(fresh.status().noAdminMode, true);
+  assert.equal(fresh.install().noAdminMode, true);
+  assert.equal(fresh.status().lanActive, false);
+
+  // A legacy config saved noAdminMode:false before LAN discovery became opt-in.
+  const legacyDir = tempDir(t);
+  fs.writeFileSync(path.join(legacyDir, 'config.json'), JSON.stringify({
+    installed: true,
+    enabled: true,
+    noAdminMode: false,
+    playerName: 'Player',
+    relayUrl: DEFAULT_RELAYS[0],
+    directPeers: []
+  }), 'utf8');
+  const legacy = createEaglerLan({ dir: legacyDir, port: 0, disableSocket: true });
+  t.after(() => legacy.close());
+  assert.equal(legacy.status().noAdminMode, true);
+  assert.equal(legacy.status().lanActive, false);
+  assert.equal(legacy.status().installed, true);
+
+  // Explicit opt-in persists across reloads.
+  legacy.configure({ noAdminMode: false });
+  assert.equal(legacy.status().noAdminMode, false);
+  const persisted = createEaglerLan({ dir: legacyDir, port: 0, disableSocket: true });
+  t.after(() => persisted.close());
+  assert.equal(persisted.status().noAdminMode, false);
 });

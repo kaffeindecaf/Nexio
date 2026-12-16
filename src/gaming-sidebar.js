@@ -320,11 +320,47 @@ function nxShowJoinBanner({ joinCode, relayUrl, worldName, hostName } = {}) {
   nxGamingJoinBannerTimer = setTimeout(nxDismissJoinBanner, 25000);
 }
 
+function nxBuildEaglerLaunchUrl(baseUrl, { joinCode, relayUrl } = {}) {
+  const raw = String(baseUrl || '').trim();
+  if (!joinCode || !raw) return raw;
+  try {
+    const u = new URL(raw);
+    const host = u.hostname.toLowerCase();
+    if (host === 'eaglercraft.com' || host === 'www.eaglercraft.com') {
+      const ver = nxEaglerProfilesState.selectedVersion === '1.12.2' ? '1.12.2-wasm'
+        : (nxEaglerProfilesState.selectedVersion === '1.5.2' ? '1.5.2' : '1.8.8-wasm');
+      const playUrl = new URL('https://eaglercraft.com/play/game');
+      playUrl.searchParams.set('version', ver);
+      playUrl.searchParams.set('joinWorld', String(joinCode).trim().toLowerCase());
+      if (relayUrl) playUrl.searchParams.set('relay', String(relayUrl).trim());
+      playUrl.searchParams.set('launch', '1');
+      return playUrl.toString();
+    }
+  } catch { /* fallback to baseUrl */ }
+  return raw;
+}
+
 function nxLaunchEaglercraft({ joinCode, relayUrl, worldName, hostName } = {}) {
-  const url = nxEaglerTargetUrl();
-  const existing = nxFindEaglerTab(url);
-  if (existing) {
+  const baseUrl = nxEaglerTargetUrl();
+  const url = nxBuildEaglerLaunchUrl(baseUrl, { joinCode, relayUrl });
+  const existing = nxFindEaglerTab(baseUrl);
+  if (nxGamingDrafts.worldType === 'skyblock' && api.eagler?.installSkyBlockWorld) {
+    api.eagler.installSkyBlockWorld({
+      worldName: (worldName || nxGamingDrafts.worldName || 'SkyBlock').trim() || 'SkyBlock',
+      version: nxEaglerProfilesState.selectedVersion,
+      gamemode: nxGamingDrafts.gamemode,
+      difficulty: nxGamingDrafts.difficulty,
+      allowCheats: nxGamingDrafts.allowCheats,
+      keepInventory: nxGamingDrafts.keepInventory,
+      seed: nxGamingDrafts.seed,
+      overwrite: false
+    }).catch(() => {});
+  }
+  if (existing && !joinCode) {
     activate(existing);
+  } else if (existing && joinCode) {
+    activate(existing);
+    if (existing.view?.loadURL) existing.view.loadURL(url).catch(() => {});
   } else {
     createTab(url, { afterActive: true });
   }
@@ -900,9 +936,9 @@ function nxRenderNetworkDrawerHtml(st) {
       <label class="gs-noadmin-box">
         <div class="gs-noadmin-top">
           <input type="checkbox" class="gs-noadmin-chk"${st.noAdminMode ? ' checked' : ''}>
-          <strong>No-Admin School Mode (Port 443 only)</strong>
+          <strong>No-Admin School Mode (Port 443 only — recommended)</strong>
         </div>
-        <small>Skips local UDP sockets so Windows 10 Firewall never asks for Administrator login. Uses Port 443 Relays &amp; Room Codes.</small>
+        <small>On by default, so Windows Firewall never asks for Administrator permission. Skips local UDP sockets and uses Port 443 Relays &amp; Room Codes. Uncheck to enable LAN discovery (Windows may ask for firewall permission).</small>
       </label>
 
       <div class="gs-sub-block">
@@ -1055,12 +1091,17 @@ function nxRenderHostPanelHtml(st, isHosting) {
             <span class="gs-sub-label">World Type</span>
             <select class="inp sm gs-host-wtype" aria-label="World Type">
               <option value="default"${d.worldType === 'default' ? ' selected' : ''}>Default</option>
+              <option value="skyblock"${d.worldType === 'skyblock' ? ' selected' : ''}>SkyBlock (Void Island)</option>
               <option value="flat"${d.worldType === 'flat' ? ' selected' : ''}>Flat</option>
               <option value="amplified"${d.worldType === 'amplified' ? ' selected' : ''}>Amplified</option>
               <option value="largebiomes"${d.worldType === 'largebiomes' ? ' selected' : ''}>Large Biomes</option>
             </select>
           </label>
         </div>
+        ${d.worldType === 'skyblock' ? `<div class="gs-inline-row gs-skyblock-actions">
+          <button type="button" class="btn sm primary gs-skyblock-launch">Launch Void SkyBlock</button>
+          <button type="button" class="btn sm gs-skyblock-reset" title="Overwrite existing SkyBlock world with a fresh floating island">Reset Island</button>
+        </div>` : ''}
 
         <div class="gs-toggle-chips">
           <label class="gs-rule-chip${d.pvp ? ' on' : ''}">
@@ -1951,7 +1992,66 @@ function nxRenderGamingSidebar(panel, { resetScroll = false } = {}) {
       const n = Math.max(2, Math.min(20, Math.round(Number(maxpInp.value) || 8)));
       nxGamingDrafts.maxPlayers = n;
     });
-    if (wtypeSel) wtypeSel.addEventListener('change', () => { nxGamingDrafts.worldType = wtypeSel.value; });
+    if (wtypeSel) wtypeSel.addEventListener('change', async () => {
+      nxGamingDrafts.worldType = wtypeSel.value;
+      if (wtypeSel.value === 'skyblock') {
+        if (!nxGamingDrafts.worldName.trim()) {
+          nxGamingDrafts.worldName = 'SkyBlock';
+          if (worldInp) worldInp.value = 'SkyBlock';
+        }
+        const hasSkyBlock = (nxEaglerModsState.installed || []).some(m => m.id === 'skyblock-pack' && m.enabled);
+        if (!hasSkyBlock && api.eagler?.modsInstallBuiltin) {
+          const res = await api.eagler.modsInstallBuiltin('skyblock-pack').catch(() => null);
+          if (res?.list) nxEaglerModsState = res.list;
+        }
+        toast('SkyBlock selected — real Void island will auto-install in Singleplayer.', 'ok');
+      }
+      if (gamingSidebar && gamingSidebar.isConnected) nxRenderGamingSidebar(gamingSidebar);
+    });
+
+    const sbLaunchBtn = $('.gs-skyblock-launch', panel);
+    if (sbLaunchBtn) {
+      sbLaunchBtn.onclick = async () => {
+        const wname = (worldInp?.value || nxGamingDrafts.worldName || 'SkyBlock').trim() || 'SkyBlock';
+        nxGamingDrafts.worldName = wname;
+        const res = await api.eagler?.installSkyBlockWorld?.({
+          worldName: wname,
+          version: nxEaglerProfilesState.selectedVersion,
+          gamemode: nxGamingDrafts.gamemode,
+          difficulty: nxGamingDrafts.difficulty,
+          allowCheats: nxGamingDrafts.allowCheats,
+          keepInventory: nxGamingDrafts.keepInventory,
+          seed: nxGamingDrafts.seed,
+          overwrite: false
+        }).catch(() => ({ ok: false }));
+        nxLaunchEaglercraft({ worldName: wname });
+        if (res?.installed) toast(`Void SkyBlock "${wname}" installed! Open Singleplayer to play.`, 'ok');
+        else if (res?.alreadyExists) toast(`Void SkyBlock "${wname}" is ready in Singleplayer.`, 'ok');
+        else if (res?.pending) toast(`Launching Eaglercraft — Void SkyBlock "${wname}" will auto-install.`, 'ok');
+      };
+    }
+
+    const sbResetBtn = $('.gs-skyblock-reset', panel);
+    if (sbResetBtn) {
+      sbResetBtn.onclick = async () => {
+        const wname = (worldInp?.value || nxGamingDrafts.worldName || 'SkyBlock').trim() || 'SkyBlock';
+        const res = await api.eagler?.installSkyBlockWorld?.({
+          worldName: wname,
+          version: nxEaglerProfilesState.selectedVersion,
+          gamemode: nxGamingDrafts.gamemode,
+          difficulty: nxGamingDrafts.difficulty,
+          allowCheats: nxGamingDrafts.allowCheats,
+          keepInventory: nxGamingDrafts.keepInventory,
+          seed: nxGamingDrafts.seed,
+          overwrite: true
+        }).catch(() => ({ ok: false, error: 'Could not reset island.' }));
+        if (res?.ok) {
+          toast(res.pending ? `Fresh SkyBlock "${wname}" queued — open Eaglercraft to apply.` : `Reset "${wname}" to a fresh Void SkyBlock island!`, 'ok');
+        } else {
+          toast(res?.error || 'Could not reset SkyBlock island.', 'err');
+        }
+      };
+    }
 
     // Rule Toggles Row
     $$('.gs-rule-chk', panel).forEach(chk => {
@@ -2157,7 +2257,7 @@ function nxRenderGamingSidebar(panel, { resetScroll = false } = {}) {
       try {
         const next = await api.eagler.configure({ noAdminMode: checked });
         nxApplyEaglerState(next);
-        toast(checked ? 'No-Admin School Mode enabled (Port 443 only).' : 'Standard LAN discovery enabled.', 'ok');
+        toast(checked ? 'No-Admin School Mode enabled (Port 443 only).' : 'LAN discovery enabled — Windows Firewall may ask for permission.', 'ok');
       } catch {
         noAdminChk.checked = !checked;
         toast('Could not update School Mode.', 'err');
@@ -2600,7 +2700,7 @@ function nxBetaAddonInnerHtml(st) {
     <div class="opt">
       <div class="ol">
         <b>No-Admin School Mode (Port 443 only)</b>
-        <small>Skips local UDP sockets so Windows 10 Firewall never asks for Administrator login. Uses Port 443 Relays &amp; Room Codes.</small>
+        <small>On by default. Skips local UDP sockets so Windows Firewall never asks for Administrator login. Uncheck to allow LAN discovery.</small>
       </div>
       <div class="oc">
         <label class="beta-noadmin-toggle">
@@ -2768,7 +2868,7 @@ function nxBindBetaSettings(el) {
       try {
         const next = await api.eagler.configure({ noAdminMode: checked });
         nxApplyEaglerState(next);
-        toast(checked ? 'No-Admin School Mode enabled (Port 443 only).' : 'Standard LAN discovery enabled.', 'ok');
+        toast(checked ? 'No-Admin School Mode enabled (Port 443 only).' : 'LAN discovery enabled — Windows Firewall may ask for permission.', 'ok');
       } catch {
         noAdminBeta.checked = !checked;
         toast('Could not update School Mode.', 'err');
