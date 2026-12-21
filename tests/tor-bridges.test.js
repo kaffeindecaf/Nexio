@@ -2,10 +2,33 @@
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { torAttempts } = require('../lib/tor-bridges');
+const { torAttempts, bootstrapBudget } = require('../lib/tor-bridges');
 
 const webtunnel = 'webtunnel [2001:db8::1]:443 ' + 'A'.repeat(40) +
   ' url=https://bridge.example.test/path ver=0.0.1';
+
+test('restricted mode ignores remembered direct and Snowflake routes and limits obfs4 ports', () => {
+  const routes = torAttempts('restricted', '', 'direct');
+  assert.deepEqual(routes.map(r => r.id), ['meek_lite', 'obfs4']);
+  assert.ok(routes[1].bridges.length && routes[1].bridges.every(line => /^obfs4 \S+:443 /.test(line)));
+  const bridge = 'obfs4 192.0.2.1:443 ' + 'F'.repeat(40) + ' cert=' + 'A'.repeat(70) + ' iat-mode=0';
+  const other = bridge.replace(':443', ':8443');
+  const custom = torAttempts('restricted', [other, bridge, webtunnel].join('\n'), 'snowflake');
+  assert.deepEqual(custom.map(route => route.key), ['custom-webtunnel', 'custom-obfs4-443', 'meek_lite', 'obfs4-443']);
+  assert.deepEqual(custom[1].bridges, [bridge]);
+  assert.throws(() => torAttempts('restricted', other), /port 443/);
+});
+
+test('stalled handshakes advance while slow bootstraps and final attempts keep their budget', () => {
+  const [direct] = torAttempts('auto', '');
+  const [bridge] = torAttempts('restricted', '');
+  assert.match(bootstrapBudget(direct, true, 10, 8000).hint, /handshake.*Next route in 4s/);
+  assert.equal(bootstrapBudget(direct, true, 10, 12000).remaining, 0);
+  assert.equal(bootstrapBudget(direct, true, 15, 12000).remaining, 18000);
+  assert.equal(bootstrapBudget(bridge, true, 14, 35000).remaining, 0);
+  assert.equal(bootstrapBudget(bridge, false, 10, 35000).remaining, bridge.timeout - 35000);
+  assert.equal(bootstrapBudget(bridge, true, 40, 35000).remaining, bridge.timeout - 35000);
+});
 
 test('tries custom bridges before built-ins and preserves the explicit connection modes', () => {
   const ids = (mode, bridges) => torAttempts(mode, bridges).map(attempt => attempt.key);

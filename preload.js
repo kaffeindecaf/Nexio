@@ -2,7 +2,7 @@
 // made by ur local weird furry tech dude — coded by kaffein (fork changes)
 const { contextBridge, ipcRenderer } = require('electron');
 
-const CHANNELS = ['open-tab', 'shortcut', 'download', 'download:clear', 'adblock', 'win-state', 'tor', 'app-closing', 'app:update-available', 'ctx', 'perm-request', 'perm-cancel', 'zoom-wheel', 'pw-save', 'pw-fill', 'pw-cancel', 'toast', 'store-sync', 'slop:reaction', 'google:cleared', 'site-graph:changed', 'guest-gesture', 'threat', 'cert-error', 'eagler:state', 'eagler:client-event', 'os-theme', 'error-reporting:changed'];
+const CHANNELS = ['open-tab', 'shortcut', 'download', 'download:clear', 'adblock', 'win-state', 'tor', 'app-closing', 'app:update-available', 'ctx', 'perm-request', 'perm-cancel', 'zoom-wheel', 'pw-save', 'pw-fill', 'pw-cancel', 'toast', 'store-sync', 'slop:reaction', 'google:cleared', 'site-graph:changed', 'guest-gesture', 'threat', 'cert-error', 'eagler:state', 'eagler:client-event', 'eagler:lan-peers', 'eagler:lan-join-request', 'eagler:lan-join-response', 'gaming-friends:state', 'os-theme', 'error-reporting:changed'];
 const inv = (ch, ...a) => ipcRenderer.invoke(ch, ...a);
 
 contextBridge.exposeInMainWorld('emi', {
@@ -32,12 +32,12 @@ contextBridge.exposeInMainWorld('emi', {
     downloadClient: url => inv('eagler:download-client', url),
     addDirectPeer: ip => inv('eagler:add-peer', ip),
     removeDirectPeer: ip => inv('eagler:remove-peer', ip),
-    modsList: () => inv('eagler:mods-list'),
+    modsList: version => inv('eagler:mods-list', version),
     modsInstallBuiltin: id => inv('eagler:mods-install-builtin', id),
-    modsInstallUrl: url => inv('eagler:mods-install-url', url),
+    modsInstallUrl: (url, opts) => inv('eagler:mods-install-url', url, opts),
     modsInstallModrinth: opts => inv('eagler:mods-install-modrinth', opts),
     modsSyncInvite: (mods, version) => inv('eagler:mods-sync-invite', mods, version),
-    modsImportFile: () => inv('eagler:mods-import-file'),
+    modsImportFile: opts => inv('eagler:mods-import-file', opts),
     modsToggle: (id, enabled) => inv('eagler:mods-toggle', id, enabled),
     modsRemove: id => inv('eagler:mods-remove', id),
     profiles: () => inv('eagler:profiles'),
@@ -48,7 +48,29 @@ contextBridge.exposeInMainWorld('emi', {
     saveWorld: world => inv('eagler:save-world', world),
     removeWorld: id => inv('eagler:remove-world', id),
     installWorld: opts => inv('eagler:install-world', opts),
-    installSkyBlockWorld: opts => inv('eagler:install-skyblock-world', opts)
+    installSkyBlockWorld: opts => inv('eagler:install-skyblock-world', opts),
+    lanPeers: () => inv('eagler:lan-peers'),
+    lanRefresh: () => inv('eagler:lan-refresh'),
+    lanSetEnabled: enabled => inv('eagler:lan-set-enabled', !!enabled),
+    sendJoinRequest: (peerIdOrAddress, fromUsername, opts) => inv('eagler:lan-send-join-request', peerIdOrAddress, fromUsername, opts),
+    respondJoinRequest: (requestId, accept, hostInfo) => inv('eagler:lan-respond-join-request', requestId, !!accept, hostInfo),
+    pendingJoinRequests: () => inv('eagler:lan-pending-join-requests'),
+    checkJoinCompatibility: (hostInfo, localVersion) => inv('eagler:check-join-compat', hostInfo, localVersion),
+    resolveCompatibleProfile: (targetVersion, opts) => inv('eagler:resolve-profile', targetVersion, opts)
+  },
+  gaming: {
+    getAccount: () => inv('gaming:get-account'),
+    setUsername: username => inv('gaming:set-username', username),
+    friendsState: () => inv('gaming-friends:state'),
+    listFriends: () => inv('gaming-friends:list'),
+    sendFriendRequest: (username, meta) => inv('gaming-friends:send-request', username, meta),
+    acceptFriendRequest: idOrUsername => inv('gaming-friends:accept', idOrUsername),
+    declineFriendRequest: idOrUsername => inv('gaming-friends:decline', idOrUsername),
+    cancelFriendRequest: idOrUsername => inv('gaming-friends:cancel', idOrUsername),
+    removeFriend: username => inv('gaming-friends:remove', username),
+    setFriendInvite: (username, invite) => inv('gaming-friends:set-invite', username, invite),
+    createJoinInvite: payload => inv('gaming-friends:create-invite', payload),
+    parseJoinInvite: raw => inv('gaming-friends:parse-invite', raw)
   },
   roblox: {
     friends: force => inv('roblox:friends', !!force)

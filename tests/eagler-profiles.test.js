@@ -9,6 +9,10 @@ const { test } = require('node:test');
 const {
   createEaglerProfiles,
   EAGLER_VERSIONS,
+  DEFAULT_VERSION,
+  normalizeVersionId,
+  getMultiplayerCapabilities,
+  resolveCompatibleProfile,
   validateServerAddress,
   sanitizeWorldPreset,
   buildWorldCommands
@@ -21,22 +25,124 @@ function makeTempDir(t) {
 }
 
 test('exposes expected EAGLER_VERSIONS catalog', () => {
+  assert.equal(DEFAULT_VERSION, '1.12.2');
   assert.deepEqual(Object.keys(EAGLER_VERSIONS), ['1.12.2', '1.8.8', '1.21', '1.5.2', 'custom']);
   assert.equal(EAGLER_VERSIONS['1.12.2'].shortLabel, '1.12.2');
   assert.equal(EAGLER_VERSIONS['1.12.2'].badge, 'Newest Stable');
   assert.equal(EAGLER_VERSIONS['1.12.2'].defaultUrl, 'https://eaglercraft.com/play/game?version=1.12.2-wasm&launch=1');
   assert.equal(EAGLER_VERSIONS['1.12.2'].supportsLan, true);
+  assert.equal(EAGLER_VERSIONS['1.12.2'].supportsMultiplayer, true);
+  assert.equal(EAGLER_VERSIONS['1.12.2'].supportsRelay, true);
+  assert.equal(EAGLER_VERSIONS['1.12.2'].supportsSharedWorld, true);
   assert.equal(EAGLER_VERSIONS['1.12.2'].supportsMods, true);
+  assert.equal(EAGLER_VERSIONS['1.12.2'].supportsModApi, true);
+  assert.equal(EAGLER_VERSIONS['1.12.2'].modSupport, 'full');
+  assert.equal(EAGLER_VERSIONS['1.12.2'].relayKey, 'EaglercraftX 1.12 WebAssembly__eaglercraftX.r');
   assert.equal(EAGLER_VERSIONS['1.8.8'].badge, 'Best LAN / PvP');
   assert.equal(EAGLER_VERSIONS['1.8.8'].mirrors.length, 4);
+  assert.equal(EAGLER_VERSIONS['1.8.8'].supportsMultiplayer, true);
+  assert.equal(EAGLER_VERSIONS['1.8.8'].supportsModApi, true);
+  assert.equal(EAGLER_VERSIONS['1.8.8'].relayKey, 'EaglercraftX 1.8 WebAssembly__eaglercraftX.r');
   assert.equal(EAGLER_VERSIONS['1.21'].badge, 'Experimental');
   assert.equal(EAGLER_VERSIONS['1.21'].defaultUrl, 'https://eaglercraft.dev/');
-  assert.equal(EAGLER_VERSIONS['1.21'].supportsMods, false);
+  assert.equal(EAGLER_VERSIONS['1.21'].supportsLan, true);
+  assert.equal(EAGLER_VERSIONS['1.21'].supportsMultiplayer, true);
+  assert.equal(EAGLER_VERSIONS['1.21'].supportsRelay, true);
+  assert.equal(EAGLER_VERSIONS['1.21'].supportsSharedWorld, true);
+  assert.equal(EAGLER_VERSIONS['1.21'].supportsMods, true);
+  assert.equal(EAGLER_VERSIONS['1.21'].supportsModApi, false);
+  assert.equal(EAGLER_VERSIONS['1.21'].modSupport, 'overlay');
   assert.equal(EAGLER_VERSIONS['1.5.2'].badge, 'Low-RAM');
+  assert.equal(EAGLER_VERSIONS['1.5.2'].supportsMultiplayer, true);
   assert.equal(EAGLER_VERSIONS['1.5.2'].supportsMods, false);
+  assert.equal(EAGLER_VERSIONS['1.5.2'].supportsModApi, false);
   assert.equal(EAGLER_VERSIONS['custom'].badge, 'Any / Local');
   assert.equal(EAGLER_VERSIONS['custom'].defaultUrl, '');
   assert.equal(EAGLER_VERSIONS['custom'].supportsMods, true);
+  assert.equal(EAGLER_VERSIONS['custom'].supportsModApi, true);
+});
+
+test('normalizeVersionId maps aliases and rejects invalid or prototype values', () => {
+  assert.equal(normalizeVersionId('1.12'), '1.12.2');
+  assert.equal(normalizeVersionId('1.12.2-wasm'), '1.12.2');
+  assert.equal(normalizeVersionId(' 1.12.1 '), '1.12.2');
+  assert.equal(normalizeVersionId('1.8'), '1.8.8');
+  assert.equal(normalizeVersionId('1.8.8-wasm-gc'), '1.8.8');
+  assert.equal(normalizeVersionId('1.21'), '1.21');
+  assert.equal(normalizeVersionId('1.21.1'), '1.21');
+  assert.equal(normalizeVersionId('1.21.4-wasm'), '1.21');
+  assert.equal(normalizeVersionId('1.5'), '1.5.2');
+  assert.equal(normalizeVersionId('LOCAL'), 'custom');
+  assert.equal(normalizeVersionId('1.20.4'), null);
+  assert.equal(normalizeVersionId('constructor'), null);
+  assert.equal(normalizeVersionId('__proto__'), null);
+  assert.equal(normalizeVersionId('1.12\x00'), '1.12.2');
+  assert.equal(normalizeVersionId(''), null);
+  assert.equal(normalizeVersionId(null, '1.8.8'), '1.8.8');
+});
+
+test('getMultiplayerCapabilities reports honest capabilities and storage/relay keys', () => {
+  const c112 = getMultiplayerCapabilities('1.12');
+  assert.equal(c112.version, '1.12.2');
+  assert.equal(c112.isKnown, true);
+  assert.equal(c112.supportsLan, true);
+  assert.equal(c112.supportsMultiplayer, true);
+  assert.equal(c112.supportsRelay, true);
+  assert.equal(c112.supportsSharedWorld, true);
+  assert.equal(c112.supportsMods, true);
+  assert.equal(c112.supportsModApi, true);
+  assert.equal(c112.modSupport, 'full');
+  assert.ok(c112.profileKeys.includes('_eaglercraftX.p'));
+  assert.ok(c112.profileKeys.includes('EaglercraftX 1.12 WebAssembly__eaglercraftX.p'));
+  assert.ok(c112.relayKeys.includes('_eaglercraftX.r'));
+  assert.ok(c112.relayKeys.includes('EaglercraftX 1.12 WebAssembly__eaglercraftX.r'));
+  assert.equal(c112.urlVersionToken, '1.12.2-wasm');
+
+  const c18 = getMultiplayerCapabilities('1.8.8');
+  assert.equal(c18.version, '1.8.8');
+  assert.ok(c18.relayKeys.includes('EaglercraftX 1.8 WebAssembly__eaglercraftX.r'));
+
+  const c121 = getMultiplayerCapabilities('1.21.4');
+  assert.equal(c121.version, '1.21');
+  assert.equal(c121.isKnown, true);
+  assert.equal(c121.supportsMultiplayer, true);
+  assert.equal(c121.supportsSharedWorld, true);
+  assert.equal(c121.supportsMods, true);
+  assert.equal(c121.supportsModApi, false);
+  assert.equal(c121.modSupport, 'overlay');
+  assert.ok(c121.relayKeys.includes('_eaglercraftX.r'));
+  assert.ok(c121.relayKeys.includes('EaglercraftX 1.21 WebAssembly__eaglercraftX.r'));
+
+  const cUnknown = getMultiplayerCapabilities('9.9.9');
+  assert.equal(cUnknown.isKnown, false);
+  assert.equal(cUnknown.version, '1.12.2');
+});
+
+test('resolveCompatibleProfile detects matches, version switches, and custom URLs', () => {
+  const match = resolveCompatibleProfile('1.12', { localVersion: '1.12.2' });
+  assert.equal(match.ok, true);
+  assert.equal(match.compatible, true);
+  assert.equal(match.needsSwitch, false);
+  assert.equal(match.profileId, '1.12.2');
+  assert.equal(match.capabilities.supportsMultiplayer, true);
+
+  const switchTo121 = resolveCompatibleProfile('1.21.4', {
+    localVersion: '1.8.8',
+    customUrls: { '1.21': 'https://mirror.example.com/1.21/' }
+  });
+  assert.equal(switchTo121.ok, true);
+  assert.equal(switchTo121.compatible, false);
+  assert.equal(switchTo121.needsSwitch, true);
+  assert.equal(switchTo121.profileId, '1.21');
+  assert.equal(switchTo121.profile.effectiveUrl, 'https://mirror.example.com/1.21/');
+  assert.equal(switchTo121.capabilities.effectiveUrl, 'https://mirror.example.com/1.21/');
+  assert.match(switchTo121.reason, /1\.21/);
+
+  const bad = resolveCompatibleProfile('1.20.4', { localVersion: '1.8.8' });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.compatible, false);
+  assert.equal(bad.profileId, null);
+  assert.match(bad.reason, /1\.20\.4/);
 });
 
 test('switches versions and ignores invalid or prototype version IDs', (t) => {
@@ -53,7 +159,13 @@ test('switches versions and ignores invalid or prototype version IDs', (t) => {
   st = profiles.setVersion('1.21');
   assert.equal(st.selectedVersion, '1.21');
   assert.equal(st.activeVersionInfo.defaultUrl, 'https://eaglercraft.dev/');
-  assert.equal(st.activeVersionInfo.supportsMods, false);
+  assert.equal(st.activeVersionInfo.supportsMods, true);
+  assert.equal(st.activeVersionInfo.supportsModApi, false);
+  assert.equal(st.capabilities.modSupport, 'overlay');
+
+  st = profiles.setVersion('1.12');
+  assert.equal(st.selectedVersion, '1.12.2');
+  assert.equal(st.capabilities.supportsModApi, true);
 
   st = profiles.setVersion('custom');
   assert.equal(st.selectedVersion, 'custom');

@@ -29,16 +29,17 @@ const { createExtensions } = require('./lib/extensions');
 const { downloadStorePackage } = require('./lib/store-download');
 const { mediaPermissionNames, isOneTimePermission, savedPermissionDecision, migrateMediaPermissions } = require('./lib/site-permissions');
 const { proxyEndpoint, matchesProxyChallenge, setFixedProxy } = require('./lib/proxy-settings');
-const { torAttempts } = require('./lib/tor-bridges');
+const { torAttempts, bootstrapBudget } = require('./lib/tor-bridges');
 const { privateSessionLifetime } = require('./lib/private-session');
 const { createErrorReporting } = require('./lib/error-reporting');
 const { errorReportEndpoint, isCrashReason } = require('./lib/error-report-schema');
 const { watchWindowsCrash } = require('./lib/windows-crash');
 const { createCertExceptions, canBypassCertificate } = require('./lib/cert-exceptions');
 const { isAllowedWebviewUrl, isAllowedTabUrl, isAllowedExternalUrl } = require('./lib/url-security');
-const { createEaglerLan } = require('./lib/eagler-lan');
+const { createEaglerLan, checkJoinCompatibility } = require('./lib/eagler-lan');
 const { createEaglerMods } = require('./lib/eagler-mods');
-const { createEaglerProfiles } = require('./lib/eagler-profiles');
+const { createEaglerProfiles, DEFAULT_VERSION, normalizeVersionId, resolveCompatibleProfile } = require('./lib/eagler-profiles');
+const { createGamingFriends } = require('./lib/gaming-friends');
 const { isEaglerGameHostUrl, isEaglerPlayUrl, buildPlayerProfileScript, buildRelayListScript, detectEaglerVersionFromUrl } = require('./lib/eagler-skyblock');
 const { prepareSkyBlockWorld, generateConfiguredWorld, generateOneBlockWorld, generatePvpArenaWorld, generateBridgePvpWorld, buildIndexedDbInstallScript } = require('./lib/eagler-world-converter');
 const { createRobloxFriends } = require('./lib/roblox-friends');
@@ -411,7 +412,7 @@ function hardenShell(w) {
   ['maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen'].forEach(ev => w.on(ev, state));
   // Frameless windows can lose their acrylic/mica after maximize or restore (electron#46753); set it again.
   if (IS_WIN) {
-    ['maximize', 'unmaximize', 'restore'].forEach(ev => w.on(ev, () => {
+    ['maximize', 'unmaximize', 'restore', 'leave-full-screen'].forEach(ev => w.on(ev, () => {
       if (!w.isDestroyed()) applyMaterial(w, liveMaterials.get(w) || wantedMaterial(), shellBg());
     }));
   }
@@ -651,7 +652,16 @@ async function injectIntoPage(wc) {
   for (const code of scripts) { try { await wc.executeJavaScriptInIsolatedWorld(1999, [{ code }]); } catch { } }
 }
 
-let pendingWorldInstall = null;
+const pendingWorldInstalls = new WeakMap();
+let hostingClientId = null;
+
+function releaseEaglerHost(id, code) {
+  if (hostingClientId !== id || !eaglerLan) return;
+  const presence = eaglerLan.status().presence;
+  if (code && presence.joinCode !== code) return;
+  hostingClientId = null;
+  if (presence.status === 'hosting') eaglerLan.setPresence({ status: 'online' });
+}
 // Relay the next joined Shared World lives on (from a friend's NEXIO-MC1 invite).
 let pendingJoinRelay = '';
 
@@ -688,7 +698,7 @@ function eaglerTargetFrames(wc) {
 
 async function syncEaglerPlayerProfile(wc) {
   if (!wc || wc.isDestroyed() || !eaglerLan) return;
-  const playerName = eaglerLan.status()?.playerName;
+  const playerName = currentGamingUsername();
   const script = buildPlayerProfileScript(playerName);
   if (!script) return;
   const { all } = eaglerTargetFrames(wc);
@@ -701,13 +711,14 @@ async function syncEaglerPlayerProfile(wc) {
 async function installWorldIntoWebContents(wc, opts = {}) {
   if (!wc || wc.isDestroyed()) return { ok: false, error: 'Eaglercraft tab closed' };
   const url = wc.getURL();
-  const fallbackVersion = eaglerProfiles?.getState?.()?.selectedVersion || '1.8.8';
-  const version = opts.version || detectEaglerVersionFromUrl(url, fallbackVersion);
+  const fallbackVersion = eaglerProfiles?.getState?.()?.selectedVersion || DEFAULT_VERSION;
+  const version = normalizeVersionId(opts.version, '') || detectEaglerVersionFromUrl(url, fallbackVersion);
   // World Type is always the single source of truth — never let skyblock-pack silently hijack Survival/Flat worlds.
   const explicitType = typeof opts.worldType === 'string' && opts.worldType.trim() ? opts.worldType.trim() : (opts.skyblock === true ? 'skyblock' : 'default');
   const resolvedType = explicitType;
   const cleanName = typeof opts.worldName === 'string' ? opts.worldName.trim() : '';
   if (!cleanName) return { ok: false, error: 'World name is required' };
+  const rawPlayers = opts.players ?? opts.playerCount;
   const worldOpts = {
     version,
     worldName: cleanName,
@@ -717,14 +728,18 @@ async function installWorldIntoWebContents(wc, opts = {}) {
     allowCheats: Boolean(opts.allowCheats),
     keepInventory: Boolean(opts.keepInventory),
     seed: opts.seed || '',
-    playerName: eaglerLan?.status?.()?.playerName || ''
+    playerName: currentGamingUsername(),
+    ...(Number.isFinite(Number(rawPlayers)) && Number(rawPlayers) > 0 ? { players: Math.floor(Number(rawPlayers)), playerCount: Math.floor(Number(rawPlayers)) } : {}),
+    ...(Number.isFinite(Number(opts.maxPlayers)) && Number(opts.maxPlayers) > 0 ? { maxPlayers: Math.floor(Number(opts.maxPlayers)) } : {}),
+    ...(typeof opts.mapId === 'string' && opts.mapId.trim() ? { mapId: opts.mapId.trim() } : {}),
+    ...(typeof opts.mapName === 'string' && opts.mapName.trim() ? { mapName: opts.mapName.trim() } : {})
   };
   // On eaglercraft.com wrapper pages, IndexedDB MUST be written inside support.eaglercraft.net/game-host.
   // If that iframe isn't mounted yet, queue pendingWorldInstall instead of writing to the wrong origin!
   const { gameHostFrames, otherFrames } = eaglerTargetFrames(wc);
   const isComWrapper = /^https?:\/\/(?:www\.)?eaglercraft\.com\//i.test(url);
   if (isComWrapper && !gameHostFrames.length) {
-    pendingWorldInstall = { ...worldOpts, overwrite: Boolean(opts.overwrite) };
+    pendingWorldInstalls.set(wc.hostWebContents, { ...worldOpts, overwrite: Boolean(opts.overwrite) });
     return { ok: true, pending: true, worldName: worldOpts.worldName, worldType: resolvedType };
   }
   const mapsCacheDir = path.join(app.getPath('userData'), 'eaglercraft', 'maps');
@@ -732,7 +747,7 @@ async function installWorldIntoWebContents(wc, opts = {}) {
   if (resolvedType === 'skyblock') bundle = await prepareSkyBlockWorld(mapsCacheDir, worldOpts);
   else if (resolvedType === 'oneblock') bundle = generateOneBlockWorld(worldOpts);
   else if (resolvedType === 'pvp-arena') bundle = generatePvpArenaWorld(worldOpts);
-  else if (resolvedType === 'bridge-pvp') bundle = generateBridgePvpWorld(worldOpts);
+  else if (resolvedType === 'bridge-pvp' || resolvedType === 'bridge-duos') bundle = generateBridgePvpWorld(worldOpts);
   else bundle = generateConfiguredWorld(worldOpts);
   const script = buildIndexedDbInstallScript(bundle, { overwrite: Boolean(opts.overwrite) });
   const preferred = gameHostFrames.length ? gameHostFrames : otherFrames;
@@ -741,7 +756,22 @@ async function installWorldIntoWebContents(wc, opts = {}) {
     if (wc.isDestroyed() || frame.detached) continue;
     try {
       const res = await frame.executeJavaScript(script, false);
-      if (res && res.ok) return { ...res, version: bundle.version, source: bundle.source, chunkCount: bundle.chunkCount || 0 };
+      if (res && res.ok) return {
+        ...res,
+        version: bundle.version,
+        source: bundle.source,
+        chunkCount: bundle.chunkCount || 0,
+        worldType: bundle.worldType || resolvedType,
+        ...(bundle.players !== undefined ? { players: bundle.players } : {}),
+        ...(bundle.maxPlayers !== undefined ? { maxPlayers: bundle.maxPlayers } : {}),
+        ...(bundle.mode !== undefined ? { mode: bundle.mode } : {}),
+        ...(bundle.balanced !== undefined ? { balanced: bundle.balanced } : {}),
+        ...(bundle.teamSizes !== undefined ? { teamSizes: bundle.teamSizes } : {}),
+        ...(bundle.teams !== undefined ? { teams: bundle.teams } : {}),
+        ...(bundle.spectatorSpawn !== undefined ? { spectatorSpawn: bundle.spectatorSpawn } : {}),
+        ...(bundle.automated !== undefined ? { automated: bundle.automated } : {}),
+        ...(bundle.coopSpawns !== undefined ? { coopSpawns: bundle.coopSpawns } : {})
+      };
       if (res) lastResult = res;
     } catch (err) {
       lastResult = { ok: false, error: err?.message || String(err) };
@@ -815,7 +845,15 @@ const EAGLER_CLIENT_BRIDGE_CODE = `(() => {
               if (++tries > 3) { sock.removeEventListener('message', onMsg); return; }
               const handle = bytes => {
                 const code = parseRelayCode(bytes);
-                if (code) { sock.removeEventListener('message', onMsg); emitCode(code, sock.url, 'relay'); }
+                if (code) {
+                  sock.removeEventListener('message', onMsg);
+                  emitCode(code, sock.url, 'relay');
+                  sock.addEventListener('close', () => {
+                    if (lastCode !== code) return;
+                    lastCode = '';
+                    emit({ type: 'relay-closed', code });
+                  }, { once: true });
+                }
               };
               const d = ev && ev.data;
               if (typeof Blob !== 'undefined' && d instanceof Blob) d.arrayBuffer().then(x => handle(new Uint8Array(x))).catch(() => {});
@@ -839,11 +877,15 @@ const EAGLER_CLIENT_BRIDGE_CODE = `(() => {
 })();`;
 
 const eaglerInjectBusy = new WeakSet();
+const eaglerInjectAgain = new WeakSet();
 async function injectEaglerMods(wc) {
   if (!eaglerMods || wc.isDestroyed() || wc.session !== session.fromPartition(PART_MAIN)) return;
   const url = wc.getURL();
   if (!isEaglerClientPage(url)) return;
-  if (eaglerInjectBusy.has(wc)) return;
+  if (eaglerInjectBusy.has(wc)) {
+    eaglerInjectAgain.add(wc);
+    return;
+  }
   eaglerInjectBusy.add(wc);
   try {
     await syncEaglerPlayerProfile(wc);
@@ -866,23 +908,50 @@ async function injectEaglerMods(wc) {
       }
     }
 
-    const scripts = eaglerMods.enabledScripts();
-    if (pendingWorldInstall) {
-      const installOpts = pendingWorldInstall;
-      pendingWorldInstall = null;
-      try { await installWorldIntoWebContents(wc, installOpts); }
-      catch (err) { log('Eaglercraft world auto-install failed:', err?.message || err); }
+    const version = detectEaglerVersionFromUrl(url, eaglerProfiles?.getState()?.selectedVersion || DEFAULT_VERSION);
+    // Older installed scripts can still create badges while providing hotkeys or mod metadata.
+    const hideBadges = `(() => {
+      if (window.__nexioEaglerBadgesHidden) return;
+      const style = new CSSStyleSheet();
+      style.replaceSync('#__nexio_toggle_sprint__, #__nexio_modrinth_hud__ { display: none !important }');
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, style];
+      window.__nexioEaglerBadgesHidden = true;
+    })();`;
+    for (const frame of targetFrames) {
+      if (wc.isDestroyed() || frame.detached) continue;
+      try { await frame.executeJavaScript(hideBadges, false); } catch { }
+    }
+    const scripts = eaglerMods.enabledScripts(version);
+    const shell = wc.hostWebContents;
+    const installOpts = pendingWorldInstalls.get(shell);
+    const installVer = installOpts?.version ? normalizeVersionId(installOpts.version, installOpts.version) : '';
+    const activeVer = version ? normalizeVersionId(version, version) : '';
+    if (installOpts && (!installVer || installVer === activeVer)) {
+      pendingWorldInstalls.delete(shell);
+      let result;
+      try { result = await installWorldIntoWebContents(wc, installOpts); }
+      catch (err) { result = { ok: false, error: err.message }; }
+      if (!shell.isDestroyed() && !result.pending) {
+        shell.send('eagler:client-event', { type: 'world-install', worldName: installOpts.worldName, result });
+      }
     }
     for (const mod of scripts) {
       if (wc.isDestroyed()) return;
       for (const frame of targetFrames) {
         if (wc.isDestroyed() || frame.detached) continue;
-        try { await frame.executeJavaScript(mod.code, false); }
-        catch (err) { log('Eaglercraft mod failed:', mod.id, err?.message || err); }
+        // A mod waiting for its client API must not hold up the world or other scripts.
+        const reportFailure = error => {
+          if (!error || !shell || shell.isDestroyed() || wc.isDestroyed() || frame.detached) return;
+          shell.send('eagler:client-event', {
+            type: 'mod-error', id: mod.id, version, error: String(error).slice(0, 180)
+          });
+        };
+        frame.executeJavaScript(mod.code, false).then(reportFailure, err => reportFailure(err.message));
       }
     }
   } finally {
     eaglerInjectBusy.delete(wc);
+    if (eaglerInjectAgain.delete(wc)) void injectEaglerMods(wc);
   }
 }
 
@@ -1245,7 +1314,8 @@ async function startTor(mode, bridges, signal) {
     }
     const fallbackReason = failures.at(-1);
     reportTor({ route: attempt.label, progress: 0, text: 'Starting Tor…', fallbackReason });
-    const result = await launchTor(exe, attempt.bridges ? transport : null, attempt, fallbackReason, signal)
+    const hasNext = !!transport && attempt !== attempts.at(-1);
+    const result = await launchTor(exe, attempt.bridges ? transport : null, attempt, fallbackReason, signal, hasNext)
       .catch(() => ({ failure: 'could not start' }));
     if (torShuttingDown || signal.aborted) return cancelledProxy();
     if (result.ports) return result;
@@ -1254,7 +1324,7 @@ async function startTor(mode, bridges, signal) {
   return { error: failures.join(' ') + ' Web requests are blocked.' };
 }
 
-async function launchTor(exe, transport, attempt, fallbackReason, signal) {
+async function launchTor(exe, transport, attempt, fallbackReason, signal, hasNext) {
   const route = attempt.label;
   const dataDir = path.join(app.getPath('userData'), 'tor-data',
     ...(transport ? [attempt.key] : []));
@@ -1297,7 +1367,7 @@ async function launchTor(exe, transport, attempt, fallbackReason, signal) {
     const finish = result => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      clearInterval(timer);
       clearInterval(poll);
       signal.removeEventListener('abort', cancel);
       output.close();
@@ -1322,14 +1392,19 @@ async function launchTor(exe, transport, attempt, fallbackReason, signal) {
       finish({ failure });
     });
     const started = Date.now();
-    const expire = () => {
+    let highest = 0;
+    const timer = setInterval(() => {
+      if (timedOut || signal.aborted || torProc !== child) return;
+      const { remaining, hint } = bootstrapBudget(attempt, hasNext, highest, Date.now() - started);
+      if (remaining > 0) {
+        if (hint) reportTor({ route, progress: highest, text: hint, fallbackReason });
+        return;
+      }
       timedOut = true;
-      failure = 'timed out';
+      failure = 'timed out at ' + Math.min(highest, 99) + '%';
       output.close();
       child.kill('SIGKILL');
-    };
-    let timer = setTimeout(expire, attempt.timeout);
-    let directGrace = attempt.key === 'direct' && attempt.timeout < 30000;
+    }, 1000);
     const verify = async () => {
       if (checking || settled || timedOut || signal.aborted || torProc !== child ||
           child.exitCode !== null || child.signalCode !== null) return;
@@ -1338,6 +1413,7 @@ async function launchTor(exe, transport, attempt, fallbackReason, signal) {
         const status = await readTorStatus(portFile, cookieFile);
         if (settled || timedOut || signal.aborted || torProc !== child ||
             child.exitCode !== null || child.signalCode !== null) return;
+        highest = Math.max(highest, status.progress);
         if (status.progress !== 100 || status.socksPorts.length !== listenerCount) return;
         torPorts = status.socksPorts;
         torRoute = route;
@@ -1356,11 +1432,8 @@ async function launchTor(exe, transport, attempt, fallbackReason, signal) {
       const bootstrap = /Bootstrapped (\d+)%.*?: (.*)$/.exec(line);
       if (!bootstrap) return;
       const progress = Number(bootstrap[1]);
-      if (directGrace && progress >= 40) {
-        directGrace = false;
-        clearTimeout(timer);
-        timer = setTimeout(expire, Math.max(1, started + 30000 - Date.now()));
-      }
+      if (progress > 100 || progress < highest) return;
+      highest = progress;
       reportTor({ route, progress: Math.min(progress, 99), text: progress < 100 ? bootstrap[2] : 'Verifying Tor…', fallbackReason });
       if (progress === 100) void verify();
     });
@@ -1642,6 +1715,12 @@ app.on('web-contents-created', (_e, wc) => {
   wc.on('did-navigate-in-page', details => {
     if (details.isMainFrame) cancelPermissions(wc);
   });
+  const clientId = wc.id;
+  wc.on('destroyed', () => releaseEaglerHost(clientId));
+  wc.on('render-process-gone', () => releaseEaglerHost(clientId));
+  wc.on('did-start-navigation', details => {
+    if (details.isMainFrame && !details.isSameDocument) releaseEaglerHost(clientId);
+  });
   wc.on('destroyed', () => cancelPermissions(wc));
   wc.on('render-process-gone', () => cancelPermissions(wc));
   wc.on('will-prevent-unload', event => {
@@ -1658,7 +1737,11 @@ app.on('web-contents-created', (_e, wc) => {
     });
     if (choice === 0) event.preventDefault();
   });
-  wc.on('dom-ready', () => { injectIntoPage(wc); void injectEaglerMods(wc); });
+  wc.on('dom-ready', () => {
+    injectIntoPage(wc);
+    if (isEaglerClientPage(wc.getURL())) sendTo(guestOwner(wc), 'eagler:client-event', { type: 'client-ready' });
+    void injectEaglerMods(wc);
+  });
   wc.on('did-frame-finish-load', () => { void injectEaglerMods(wc); });
   wc.on('console-message', (ev) => {
     const msg = typeof ev?.message === 'string' ? ev.message : '';
@@ -1667,7 +1750,10 @@ app.on('web-contents-created', (_e, wc) => {
       const data = JSON.parse(msg.slice(EAGLER_BRIDGE_PREFIX.length));
       const owner = guestOwner(wc);
       if (owner && !owner.isDestroyed() && !privateShells.has(owner.webContents)) {
-        sendTo(owner, 'eagler:client-event', { wcId: wc.id, ...data });
+        if (data.type === 'relay-closed') releaseEaglerHost(wc.id, data.code);
+        if (data.type === 'join-code' || data.type === 'screen') {
+          sendTo(owner, 'eagler:client-event', { ...data, wcId: wc.id });
+        }
       }
     } catch { }
   });
@@ -2074,7 +2160,7 @@ on('win', (e, a, fade) => {
     if (a === 'min') w.minimize();
     else if (a === 'max') w.isMaximized() ? w.unmaximize() : w.maximize();
     else if (a === 'close' || a === 'close-now') w.close();
-    else if (a === 'fullscreen') w.setFullScreen(!w.isFullScreen());
+    else if (a === 'fullscreen') { w.__fsPrev = null; w.setFullScreen(!w.isFullScreen()); }
     else if (a === 'html-fs-on') { if (w.__fsPrev == null) w.__fsPrev = w.isFullScreen(); w.setFullScreen(true); }
     else if (a === 'html-fs-off') { if (w.__fsPrev === false) w.setFullScreen(false); w.__fsPrev = null; }
     else if (a === 'devtools') w.webContents.openDevTools({ mode: 'detach' });
@@ -2085,7 +2171,7 @@ on('win', (e, a, fade) => {
   else if (a === 'max') win.isMaximized() ? win.unmaximize() : win.maximize();
   else if (a === 'close') win.close();
   else if (a === 'close-now') finishClose(fade === true);
-  else if (a === 'fullscreen') win.setFullScreen(!win.isFullScreen());
+  else if (a === 'fullscreen') { htmlFsPrev = null; win.setFullScreen(!win.isFullScreen()); }
   // a video (or any page) asked for full screen: make the whole window full screen, then restore
   else if (a === 'html-fs-on') { if (htmlFsPrev === null) htmlFsPrev = win.isFullScreen(); win.setFullScreen(true); }
   else if (a === 'html-fs-off') { if (htmlFsPrev === false) win.setFullScreen(false); htmlFsPrev = null; }
@@ -2619,12 +2705,19 @@ let extensions = null;
 let eaglerLan = null;
 let eaglerMods = null;
 let eaglerProfiles = null;
+let gamingFriends = null;
 let robloxFriends = null;
 let modrinth = null;
 handle('eagler:status', e => privateShells.has(e.sender) || !eaglerLan ? null : eaglerLan.status());
 handle('eagler:install', e => {
   if (privateShells.has(e.sender) || !eaglerLan || !profileWritable) return null;
-  const st = eaglerLan.install();
+  let st = eaglerLan.install();
+  const savedName = gamingFriends?.getAccount?.()?.username;
+  if (savedName && savedName !== st?.playerName) {
+    st = typeof eaglerLan.setUsername === 'function'
+      ? eaglerLan.setUsername(savedName)
+      : eaglerLan.configure({ playerName: savedName });
+  }
   try { eaglerMods?.installDefaultPopularMods?.(); } catch { }
   return st;
 });
@@ -2633,15 +2726,255 @@ handle('eagler:configure', (e, patch) => {
   if (privateShells.has(e.sender) || !eaglerLan || !profileWritable) return null;
   const next = eaglerLan.configure(patch);
   if (patch && typeof patch.playerName === 'string') {
-    for (const wc of webContents.getAllWebContents()) {
-      if (!wc.isDestroyed() && wc.getType() === 'webview' && wc.hostWebContents === e.sender && isEaglerClientPage(wc.getURL())) {
-        void syncEaglerPlayerProfile(wc);
-      }
+    const cleanName = typeof next?.playerName === 'string' ? next.playerName.trim() : '';
+    if (gamingFriends && cleanName) {
+      try { gamingFriends.setUsername(cleanName); } catch { }
     }
+    syncGamingUsernameToWebviews();
   }
   return next;
 });
-handle('eagler:presence', (e, state) => privateShells.has(e.sender) || !eaglerLan ? null : eaglerLan.setPresence(state));
+function syncGamingUsernameToWebviews(sender) {
+  for (const wc of webContents.getAllWebContents()) {
+    if (wc.isDestroyed() || wc.getType() !== 'webview') continue;
+    if (wc.hostWebContents && privateShells.has(wc.hostWebContents)) continue;
+    if (sender && wc.hostWebContents !== sender) continue;
+    if (isEaglerClientPage(wc.getURL())) {
+      void syncEaglerPlayerProfile(wc);
+    }
+  }
+}
+function broadcastToShells(channel, payload) {
+  for (const w of shellWins()) {
+    if (!privateShells.has(w.webContents)) sendTo(w, channel, payload);
+  }
+}
+function currentGamingUsername() {
+  const fromAccount = gamingFriends?.getAccount?.()?.username;
+  if (fromAccount) return fromAccount;
+  const st = eaglerLan?.status?.();
+  return st?.username || st?.playerName || '';
+}
+function notifyLanFriendResponse(targets, accepted, requestId = '') {
+  if (!eaglerLan || typeof eaglerLan.sendFriendResponse !== 'function') return false;
+  const acct = gamingFriends?.getAccount?.() || {};
+  const payload = {
+    requestId: requestId || '',
+    fromUsername: acct.username || currentGamingUsername(),
+    fromAccountId: acct.accountId || '',
+    fromFriendCode: acct.friendCode || ''
+  };
+  const candidates = Array.isArray(targets) ? targets : [targets];
+  const seen = new Set();
+  for (const raw of candidates) {
+    const t = typeof raw === 'string' ? raw.trim() : '';
+    if (!t || seen.has(t)) continue;
+    seen.add(t);
+    const res = eaglerLan.sendFriendResponse(t, !!accepted, payload);
+    if (res?.ok) return true;
+  }
+  return false;
+}
+handle('gaming:get-account', e => {
+  if (privateShells.has(e.sender)) return null;
+  if (gamingFriends) return gamingFriends.getAccount();
+  const name = currentGamingUsername();
+  return { accountId: '', username: name, friendCode: '', isConfigured: !!name, createdAt: null, updatedAt: null };
+});
+handle('gaming:set-username', (e, username) => {
+  if (privateShells.has(e.sender) || !profileWritable) return { ok: false, error: 'Unavailable' };
+  const raw = typeof username === 'string' ? username.trim() : '';
+  if (!gamingFriends) return { ok: false, error: 'Gaming account store unavailable' };
+  const res = gamingFriends.setUsername(raw);
+  if (!res?.ok) return res;
+  const cleanName = res.account.username;
+  let lanStatus = null;
+  if (eaglerLan) {
+    lanStatus = typeof eaglerLan.setUsername === 'function'
+      ? eaglerLan.setUsername(cleanName)
+      : eaglerLan.configure({ playerName: cleanName });
+  }
+  syncGamingUsernameToWebviews();
+  return { ok: true, account: res.account, state: res.state, lan: lanStatus };
+});
+handle('eagler:lan-peers', e => {
+  if (privateShells.has(e.sender) || !eaglerLan) return [];
+  return typeof eaglerLan.getPeers === 'function' ? eaglerLan.getPeers() : (eaglerLan.status()?.peers || []);
+});
+handle('eagler:lan-refresh', e => {
+  if (privateShells.has(e.sender) || !eaglerLan) return [];
+  try { eaglerLan.announce?.(); } catch { }
+  const peers = typeof eaglerLan.getPeers === 'function' ? eaglerLan.getPeers() : (eaglerLan.status()?.peers || []);
+  try { gamingFriends?.mergeLanPresence?.(peers); } catch { }
+  broadcastToShells('eagler:lan-peers', peers);
+  return peers;
+});
+handle('eagler:lan-set-enabled', (e, enabled) => {
+  if (privateShells.has(e.sender) || !eaglerLan || !profileWritable) return { ok: false, error: 'Unavailable' };
+  const st = eaglerLan.configure({ noAdminMode: !enabled });
+  const peers = typeof eaglerLan.getPeers === 'function' ? eaglerLan.getPeers() : (st?.peers || []);
+  try { gamingFriends?.mergeLanPresence?.(peers); } catch { }
+  broadcastToShells('eagler:lan-peers', peers);
+  return { ok: true, enabled: !st?.noAdminMode, status: st, peers };
+});
+handle('eagler:lan-send-join-request', (e, peerIdOrAddress, fromUsername = '', opts = undefined) => {
+  if (privateShells.has(e.sender) || !eaglerLan) return { ok: false, error: 'Unavailable' };
+  if (typeof eaglerLan.sendJoinRequest !== 'function') return { ok: false, error: 'LAN join requests unavailable' };
+  const target = typeof peerIdOrAddress === 'string' ? peerIdOrAddress.trim() : '';
+  if (!target) return { ok: false, error: 'Missing peer ID or address' };
+  const senderName = (typeof fromUsername === 'string' && fromUsername.trim()) ? fromUsername.trim() : currentGamingUsername();
+  const safeOpts = opts && typeof opts === 'object' && !Array.isArray(opts)
+    ? (Number.isInteger(opts.port) && opts.port > 0 && opts.port <= 65535 ? { port: opts.port } : undefined)
+    : undefined;
+  return eaglerLan.sendJoinRequest(target, senderName, safeOpts);
+});
+handle('eagler:lan-respond-join-request', (e, requestId, accept, hostInfo = undefined) => {
+  if (privateShells.has(e.sender) || !eaglerLan) return { ok: false, error: 'Unavailable' };
+  if (typeof eaglerLan.respondJoinRequest !== 'function') return { ok: false, error: 'LAN join requests unavailable' };
+  const reqId = typeof requestId === 'string' ? requestId.trim() : '';
+  if (!reqId) return { ok: false, error: 'Missing request ID' };
+  const lanSt = eaglerLan.status?.() || {};
+  const presence = lanSt.presence || {};
+  const src = hostInfo && typeof hostInfo === 'object' && !Array.isArray(hostInfo) ? hostInfo : {};
+  const pickStr = (val, fallback) => (typeof val === 'string' && val.trim()) ? val.trim() : fallback;
+  const clampCount = val => {
+    const n = Number(val);
+    return Number.isFinite(n) ? Math.max(0, Math.min(1000, Math.floor(n))) : undefined;
+  };
+  const safeHostInfo = {
+    hostUsername: pickStr(src.hostUsername, currentGamingUsername()),
+    relayUrl: pickStr(src.relayUrl, presence.relayUrl || lanSt.relayUrl || ''),
+    worldName: pickStr(src.worldName, presence.worldName || ''),
+    mapId: pickStr(src.mapId, presence.mapId || ''),
+    mapName: pickStr(src.mapName, presence.mapName || presence.worldName || ''),
+    joinCode: pickStr(src.joinCode, presence.joinCode || ''),
+    version: pickStr(src.version, presence.version || eaglerProfiles?.getState?.()?.selectedVersion || ''),
+    worldType: pickStr(src.worldType, presence.worldType || ''),
+    gameMode: pickStr(src.gameMode, presence.gameMode || ''),
+    playerCount: clampCount(src.playerCount ?? presence.playerCount),
+    maxPlayers: clampCount(src.maxPlayers ?? presence.maxPlayers),
+    reason: typeof src.reason === 'string' ? src.reason.trim().slice(0, 120) : ''
+  };
+  return eaglerLan.respondJoinRequest(reqId, !!accept, safeHostInfo);
+});
+handle('eagler:check-join-compat', (e, hostInfo = {}, localVersion = '') => {
+  if (privateShells.has(e.sender)) return null;
+  const local = (typeof localVersion === 'string' && localVersion.trim())
+    ? localVersion.trim()
+    : (eaglerProfiles?.getState?.()?.selectedVersion || DEFAULT_VERSION);
+  return checkJoinCompatibility(hostInfo && typeof hostInfo === 'object' ? hostInfo : {}, local);
+});
+handle('eagler:resolve-profile', (e, targetVersion = '', opts = {}) => {
+  if (privateShells.has(e.sender)) return null;
+  const ps = eaglerProfiles?.getState?.() || {};
+  const srcOpts = opts && typeof opts === 'object' && !Array.isArray(opts) ? opts : {};
+  return resolveCompatibleProfile(targetVersion, {
+    localVersion: typeof srcOpts.localVersion === 'string' ? srcOpts.localVersion : ps.selectedVersion,
+    customUrls: srcOpts.customUrls || ps.customUrls || {}
+  });
+});
+handle('eagler:lan-pending-join-requests', e => {
+  if (privateShells.has(e.sender) || !eaglerLan || typeof eaglerLan.getPendingJoinRequests !== 'function') return [];
+  return eaglerLan.getPendingJoinRequests();
+});
+handle('gaming-friends:state', e => privateShells.has(e.sender) || !gamingFriends ? null : gamingFriends.getState());
+handle('gaming-friends:list', e => privateShells.has(e.sender) || !gamingFriends ? [] : gamingFriends.listFriends());
+handle('gaming-friends:send-request', (e, targetUsername, meta = undefined) => {
+  if (privateShells.has(e.sender) || !gamingFriends || !profileWritable) return { ok: false, error: 'Unavailable' };
+  const target = typeof targetUsername === 'string' ? targetUsername.trim() : '';
+  if (!target) return { ok: false, error: 'Enter a username' };
+  const peers = eaglerLan && typeof eaglerLan.getPeers === 'function' ? eaglerLan.getPeers() : [];
+  const lower = target.toLowerCase();
+  const matchedPeer = peers.find(p => String(p.username || p.player || '').toLowerCase() === lower) || null;
+  const srcMeta = meta && typeof meta === 'object' && !Array.isArray(meta) ? meta : {};
+  let res = gamingFriends.sendFriendRequest(target, {
+    ...srcMeta,
+    toPeerId: matchedPeer?.id || srcMeta.toPeerId || '',
+    deliveryStatus: 'queued'
+  });
+  if (!res?.ok) return res;
+  let lanDelivered = false;
+  if (res.autoAccepted) {
+    const req = res.request || {};
+    lanDelivered = notifyLanFriendResponse([req.id, req.fromPeerId, matchedPeer?.id, req.fromUsername, target], true, req.id || '');
+  } else if (matchedPeer && eaglerLan && typeof eaglerLan.sendFriendRequest === 'function') {
+    const acct = gamingFriends.getAccount?.() || {};
+    const sent = eaglerLan.sendFriendRequest(matchedPeer.id || matchedPeer.address || target, {
+      requestId: res.request?.id || '',
+      fromUsername: acct.username || currentGamingUsername(),
+      fromAccountId: acct.accountId || '',
+      fromFriendCode: acct.friendCode || '',
+      message: res.request?.message || ''
+    });
+    if (sent?.ok) {
+      lanDelivered = true;
+      const upgraded = gamingFriends.sendFriendRequest(target, {
+        toPeerId: matchedPeer.id || '',
+        deliveryStatus: 'sent'
+      });
+      if (upgraded?.ok) {
+        res = { ...res, request: upgraded.request, state: upgraded.state };
+      }
+    }
+  }
+  return { ...res, lanOnline: !!matchedPeer, lanDelivered };
+});
+handle('gaming-friends:accept', (e, idOrUsername) => {
+  if (privateShells.has(e.sender) || !gamingFriends || !profileWritable) return { ok: false, error: 'Unavailable' };
+  const res = gamingFriends.acceptFriendRequest(idOrUsername);
+  if (res?.ok && res.request) {
+    notifyLanFriendResponse([res.request.id, res.request.fromPeerId, res.request.fromUsername], true, res.request.id);
+  }
+  return res;
+});
+handle('gaming-friends:decline', (e, idOrUsername) => {
+  if (privateShells.has(e.sender) || !gamingFriends || !profileWritable) return { ok: false, error: 'Unavailable' };
+  const res = gamingFriends.declineFriendRequest(idOrUsername);
+  if (res?.ok && res.request) {
+    notifyLanFriendResponse([res.request.id, res.request.fromPeerId, res.request.fromUsername], false, res.request.id);
+  }
+  return res;
+});
+handle('gaming-friends:cancel', (e, idOrUsername) => {
+  if (privateShells.has(e.sender) || !gamingFriends || !profileWritable) return { ok: false, error: 'Unavailable' };
+  return gamingFriends.cancelFriendRequest(idOrUsername);
+});
+handle('gaming-friends:remove', (e, username) => {
+  if (privateShells.has(e.sender) || !gamingFriends || !profileWritable) return { ok: false, error: 'Unavailable' };
+  return gamingFriends.removeFriend(username);
+});
+handle('gaming-friends:set-invite', (e, username, inviteString) => {
+  if (privateShells.has(e.sender) || !gamingFriends || !profileWritable) return { ok: false, error: 'Unavailable' };
+  return gamingFriends.setFriendInvite(username, inviteString);
+});
+handle('gaming-friends:create-invite', (e, payload = {}) => {
+  if (privateShells.has(e.sender) || !gamingFriends) return { ok: false, error: 'Unavailable' };
+  const src = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+  const presence = eaglerLan?.status?.()?.presence || {};
+  return gamingFriends.createJoinInvite({
+    hostUsername: (typeof src.hostUsername === 'string' && src.hostUsername.trim()) ? src.hostUsername.trim() : currentGamingUsername(),
+    worldName: typeof src.worldName === 'string' ? src.worldName : (presence.worldName || ''),
+    relayUrl: typeof src.relayUrl === 'string' ? src.relayUrl : (presence.relayUrl || ''),
+    joinCode: typeof src.joinCode === 'string' ? src.joinCode : (presence.joinCode || ''),
+    version: typeof src.version === 'string' ? src.version : (presence.version || eaglerProfiles?.getState?.()?.selectedVersion || '1.8.8')
+  });
+});
+handle('gaming-friends:parse-invite', (e, rawInvite) => {
+  if (privateShells.has(e.sender) || !gamingFriends) return { ok: false, error: 'Unavailable' };
+  return gamingFriends.parseJoinInvite(rawInvite);
+});
+handle('eagler:presence', (e, state) => {
+  if (privateShells.has(e.sender) || !eaglerLan) return null;
+  if (state?.status === 'hosting') {
+    const client = webContents.getAllWebContents().find(wc => !wc.isDestroyed() &&
+      wc.hostWebContents === e.sender && (!state.wcId || wc.id === state.wcId) && isEaglerClientPage(wc.getURL()));
+    if (!client) return null;
+    hostingClientId = client.id;
+  } else {
+    hostingClientId = null;
+  }
+  return eaglerLan.setPresence(state);
+});
 handle('eagler:create-invite', (e, payload) => privateShells.has(e.sender) || !eaglerLan ? { error: 'Unavailable' } : eaglerLan.createInvite(payload));
 handle('eagler:parse-invite', (e, text) => privateShells.has(e.sender) || !eaglerLan ? { error: 'Unavailable' } : eaglerLan.parseInvite(text));
 handle('eagler:prepare-join', async (e, relayUrl = '') => {
@@ -2668,15 +3001,27 @@ handle('eagler:diagnose', e => privateShells.has(e.sender) || !eaglerLan ? null 
 handle('eagler:download-client', (e, url) => privateShells.has(e.sender) || !eaglerLan || !profileWritable ? { error: 'Unavailable' } : eaglerLan.downloadClient(url));
 handle('eagler:add-peer', (e, ip) => privateShells.has(e.sender) || !eaglerLan || !profileWritable ? null : eaglerLan.addDirectPeer(ip));
 handle('eagler:remove-peer', (e, ip) => privateShells.has(e.sender) || !eaglerLan || !profileWritable ? null : eaglerLan.removeDirectPeer(ip));
-handle('eagler:mods-list', e => privateShells.has(e.sender) || !eaglerMods ? { catalog: [], installed: [] } : eaglerMods.list());
+handle('eagler:mods-list', (e, version) => {
+  if (privateShells.has(e.sender) || !eaglerMods) return { catalog: [], installed: [] };
+  const targetVer = typeof version === 'string' && version.trim()
+    ? version.trim()
+    : (eaglerProfiles?.getState?.()?.selectedVersion || undefined);
+  return eaglerMods.list(targetVer);
+});
 handle('eagler:mods-install-builtin', (e, id) => privateShells.has(e.sender) || !eaglerMods || !profileWritable ? { error: 'Unavailable' } : eaglerMods.installBuiltin(id));
-handle('eagler:mods-install-url', (e, url) => privateShells.has(e.sender) || !eaglerMods || !profileWritable ? { error: 'Unavailable' } : eaglerMods.installFromUrl(url));
+handle('eagler:mods-install-url', (e, url, opts) => {
+  if (privateShells.has(e.sender) || !eaglerMods || !profileWritable) return { error: 'Unavailable' };
+  const mcVersion = (opts && typeof opts === 'object' && typeof opts.mcVersion === 'string' && opts.mcVersion.trim())
+    ? opts.mcVersion.trim()
+    : (eaglerProfiles?.getState?.()?.selectedVersion || undefined);
+  return eaglerMods.installFromUrl(url, mcVersion ? { mcVersion } : undefined);
+});
 handle('eagler:mods-install-modrinth', async (e, opts = {}) => {
   if (privateShells.has(e.sender) || !eaglerMods || !modrinth || !profileWritable) return { error: 'Unavailable' };
   const slug = typeof opts?.slug === 'string' ? opts.slug.trim() : '';
   const version = typeof opts?.version === 'string' && opts.version.trim()
     ? opts.version.trim()
-    : (eaglerProfiles?.getState?.()?.selectedVersion || '1.8.8');
+    : (eaglerProfiles?.getState?.()?.selectedVersion || DEFAULT_VERSION);
   if (!slug) return { error: 'Missing Modrinth project slug' };
   const dl = await modrinth.getDownloadUrl(slug, version);
   if (!dl?.ok) return { error: dl?.error || 'Could not resolve Modrinth download for ' + version };
@@ -2702,7 +3047,7 @@ handle('eagler:mods-sync-invite', async (e, mods = [], version = '') => {
   const list = Array.isArray(mods) ? mods : [];
   const mcVer = typeof version === 'string' && version.trim()
     ? version.trim()
-    : (eaglerProfiles?.getState?.()?.selectedVersion || '1.8.8');
+    : (eaglerProfiles?.getState?.()?.selectedVersion || DEFAULT_VERSION);
   let synced = 0;
   for (const item of list.slice(0, 12)) {
     try {
@@ -2728,7 +3073,7 @@ handle('eagler:mods-sync-invite', async (e, mods = [], version = '') => {
 });
 handle('eagler:mods-toggle', (e, id, enabled) => privateShells.has(e.sender) || !eaglerMods || !profileWritable ? { catalog: [], installed: [] } : eaglerMods.toggle(id, enabled));
 handle('eagler:mods-remove', (e, id) => privateShells.has(e.sender) || !eaglerMods || !profileWritable ? { catalog: [], installed: [] } : eaglerMods.remove(id));
-handle('eagler:mods-import-file', async e => {
+handle('eagler:mods-import-file', async (e, opts) => {
   if (privateShells.has(e.sender) || !eaglerMods || !profileWritable) return { error: 'Unavailable' };
   const owner = dialogOwner(e);
   if (!owner) return null;
@@ -2738,7 +3083,10 @@ handle('eagler:mods-import-file', async e => {
     filters: [{ name: 'JavaScript Mod', extensions: ['js'] }]
   });
   if (r.canceled || !r.filePaths[0]) return null;
-  return eaglerMods.installFromFile(r.filePaths[0]);
+  const mcVersion = (opts && typeof opts === 'object' && typeof opts.mcVersion === 'string' && opts.mcVersion.trim())
+    ? opts.mcVersion.trim()
+    : (eaglerProfiles?.getState?.()?.selectedVersion || undefined);
+  return eaglerMods.installFromFile(r.filePaths[0], mcVersion ? { mcVersion } : undefined);
 });
 handle('eagler:profiles', e => privateShells.has(e.sender) || !eaglerProfiles ? null : eaglerProfiles.getState());
 handle('eagler:set-version', (e, versionId) => {
@@ -2764,6 +3112,7 @@ async function handleInstallEaglerWorld(e, opts = {}) {
     : (opts?.skyblock === true ? 'skyblock' : 'default');
   const cleanName = typeof opts?.worldName === 'string' ? opts.worldName.trim() : '';
   if (!cleanName) return { ok: false, error: 'Please enter a world name first.' };
+  const rawPlayers = opts?.players ?? opts?.playerCount;
   const cleanOpts = {
     worldType: resolvedType,
     worldName: cleanName,
@@ -2773,27 +3122,27 @@ async function handleInstallEaglerWorld(e, opts = {}) {
     allowCheats: Boolean(opts?.allowCheats),
     keepInventory: Boolean(opts?.keepInventory),
     seed: typeof opts?.seed === 'string' ? opts.seed : '',
-    overwrite: Boolean(opts?.overwrite)
+    overwrite: Boolean(opts?.overwrite),
+    ...(Number.isFinite(Number(rawPlayers)) && Number(rawPlayers) > 0 ? { players: Math.floor(Number(rawPlayers)), playerCount: Math.floor(Number(rawPlayers)) } : {}),
+    ...(Number.isFinite(Number(opts?.maxPlayers)) && Number(opts.maxPlayers) > 0 ? { maxPlayers: Math.floor(Number(opts.maxPlayers)) } : {}),
+    ...(typeof opts?.mapId === 'string' && opts.mapId.trim() ? { mapId: opts.mapId.trim() } : {}),
+    ...(typeof opts?.mapName === 'string' && opts.mapName.trim() ? { mapName: opts.mapName.trim() } : {})
   };
-  const openClients = webContents.getAllWebContents().filter(wc =>
-    !wc.isDestroyed() &&
-    wc.getType() === 'webview' &&
-    wc.hostWebContents === e.sender &&
-    wc.session === session.fromPartition(PART_MAIN) &&
-    isEaglerClientPage(wc.getURL())
-  );
+  const targetNormVer = cleanOpts.version ? normalizeVersionId(cleanOpts.version, cleanOpts.version) : '';
+  const openClients = webContents.getAllWebContents().filter(wc => {
+    if (wc.isDestroyed() || wc.getType() !== 'webview' || wc.hostWebContents !== e.sender || wc.session !== session.fromPartition(PART_MAIN) || !isEaglerClientPage(wc.getURL())) return false;
+    if (!targetNormVer) return true;
+    const detected = detectEaglerVersionFromUrl(wc.getURL(), cleanOpts.version);
+    return normalizeVersionId(detected, detected) === targetNormVer;
+  });
   if (!openClients.length) {
-    pendingWorldInstall = cleanOpts;
+    pendingWorldInstalls.set(e.sender, cleanOpts);
     return { ok: true, pending: true, worldName: cleanOpts.worldName, worldType: cleanOpts.worldType };
   }
   let result = { ok: false, error: 'Could not install Eaglercraft world' };
   for (const wc of openClients) {
     result = await installWorldIntoWebContents(wc, cleanOpts);
     if (result.ok) break;
-  }
-  if (!result.ok) {
-    pendingWorldInstall = cleanOpts;
-    return { ok: true, pending: true, worldName: cleanOpts.worldName, worldType: cleanOpts.worldType };
   }
   return result;
 }
@@ -2807,7 +3156,7 @@ handle('eagler:pick-file', async e => {
   const owner = dialogOwner(e);
   if (!owner) return null;
   const r = await dialog.showOpenDialog(owner, {
-    title: 'Choose Eaglercraft 1.8.8 HTML file',
+    title: 'Choose Eaglercraft HTML file',
     properties: ['openFile'],
     filters: [{ name: 'HTML files', extensions: ['html', 'htm'] }]
   });
@@ -3194,17 +3543,60 @@ if (!gotLock) {
       getStore: () => store, save: () => saveStore(), log
     });
     extensions.loadAll().catch(() => { });
-    const eaglerDir = path.join(app.getPath('userData'), 'addons', 'eaglercraft-lan');
+    const userDataDir = app.getPath('userData');
+    const eaglerDir = path.join(userDataDir, 'addons', 'eaglercraft-lan');
+    const legacyFriendsFile = path.join(eaglerDir, 'gaming-friends.json');
+    const friendsFile = path.join(userDataDir, 'gaming-friends.json');
+    try {
+      if (!fs.existsSync(friendsFile) && fs.existsSync(legacyFriendsFile)) {
+        fs.copyFileSync(legacyFriendsFile, friendsFile);
+      }
+    } catch { }
     const mainFetch = (url, init) => session.fromPartition(PART_MAIN).fetch(url, init);
+    gamingFriends = createGamingFriends({
+      userDataPath: userDataDir,
+      log,
+      onChange: state => {
+        broadcastToShells('gaming-friends:state', state);
+      }
+    });
     eaglerLan = createEaglerLan({
       dir: eaglerDir,
       fetchFn: mainFetch,
       canUseLan: () => !proxyEnabled && !proxyBlocked,
       onChange: state => {
-        for (const w of shellWins()) if (!privateShells.has(w.webContents)) sendTo(w, 'eagler:state', state);
+        broadcastToShells('eagler:state', state);
+        const peers = Array.isArray(state?.peers) ? state.peers : (eaglerLan?.getPeers?.() || []);
+        try { gamingFriends?.mergeLanPresence?.(peers); } catch { }
+        broadcastToShells('eagler:lan-peers', peers);
+      },
+      onJoinRequest: req => {
+        broadcastToShells('eagler:lan-join-request', req);
+      },
+      onJoinResponse: res => {
+        broadcastToShells('eagler:lan-join-response', res);
+      },
+      onFriendRequest: req => {
+        try {
+          const res = gamingFriends?.receiveFriendRequest?.(req);
+          if (res?.ok && res.autoAccepted) {
+            notifyLanFriendResponse([req.requestId, req.fromPeerId, req.fromUsername], true, req.requestId);
+          }
+        } catch { }
+      },
+      onFriendResponse: res => {
+        try { gamingFriends?.receiveFriendResponse?.(res); } catch { }
       },
       log
     });
+    try {
+      const savedName = gamingFriends.getAccount()?.username;
+      const lanName = eaglerLan.status()?.username || eaglerLan.status()?.playerName;
+      if (savedName && savedName !== lanName) {
+        if (typeof eaglerLan.setUsername === 'function') eaglerLan.setUsername(savedName);
+        else eaglerLan.configure({ playerName: savedName });
+      }
+    } catch { }
     eaglerMods = createEaglerMods({ dir: path.join(eaglerDir, 'mods'), fetchFn: mainFetch, log });
     eaglerProfiles = createEaglerProfiles({ dir: eaglerDir, log });
     robloxFriends = createRobloxFriends({
@@ -3226,5 +3618,5 @@ if (!gotLock) {
 
   app.on('window-all-closed', () => shutdown());
   app.on('before-quit', () => { torShuttingDown = true; eaglerLan?.close(); stopTor(); extensions?.close(); saveStore(true); });
-  app.on('will-quit', stopWindowsCrashWatch);
+  app.on('will-quit', () => { eaglerLan?.close(); stopWindowsCrashWatch(); });
 }

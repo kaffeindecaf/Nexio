@@ -126,6 +126,8 @@ test('generateSkyBlockWorld creates a real Void world with floating islands and 
   // Verify level.dat is a pure-void superflat world spawning on the island
   const levelDat = readGzipNbt(bundle.files[0].data).Data;
   assert.equal(levelDat.LevelName, 'My SkyBlock');
+  assert.equal(levelDat.GameType, 2);
+  assert.equal(levelDat.Player.playerGameType, 0);
   assert.equal(levelDat.version, 19133);
   assert.equal(levelDat.generatorName, 'flat');
   assert.equal(levelDat.generatorOptions, '3;minecraft:air;1;');
@@ -229,4 +231,27 @@ test('buildRelayListScript encodes primary relay + stock fallbacks into _eaglerc
   assert.ok(decoded.relays.length >= 3);
   assert.equal(decoded.relays[1].primary, 0);
   assert.equal(buildRelayListScript('javascript:alert(1)'), '');
+});
+
+test('getStorageLayout maps 1.21+ to modern 1.12.2 layout and SkyBlock provides safe co-op spawns', () => {
+  const l121 = getStorageLayout('1.21');
+  assert.equal(l121.version, '1.12.2');
+  assert.equal(l121.dataVersion, 1343);
+  assert.equal(l121.chestTileId, 'minecraft:chest');
+
+  const bundle = generateSkyBlockWorld({ worldName: 'Coop SkyBlock', version: '1.8.8', players: 4 });
+  assert.equal(bundle.worldType, 'skyblock');
+  assert.equal(bundle.maxPlayers, 4);
+  assert.ok(bundle.coopSpawns.length >= 4);
+
+  const mainChunk = readGzipNbt(bundle.files[1].data).Level;
+  const seen = new Set();
+  for (const sp of bundle.coopSpawns) {
+    const key = `${sp.x},${sp.y},${sp.z}`;
+    assert.ok(!seen.has(key), `duplicate coop spawn ${key}`);
+    seen.add(key);
+    assert.equal(getBlockAt(mainChunk, sp.x, sp.y - 1, sp.z), 2, `missing grass under ${key}`);
+    assert.equal(getBlockAt(mainChunk, sp.x, sp.y, sp.z), 0, `blocked feet at ${key}`);
+    assert.equal(getBlockAt(mainChunk, sp.x, sp.y + 1, sp.z), 0, `blocked head at ${key}`);
+  }
 });

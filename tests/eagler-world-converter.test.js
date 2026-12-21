@@ -112,7 +112,8 @@ test('convertAnvilZipToEagler converts 1.16+ Palette chunks and 1.8 Nether chunk
   for (const version of ['1.8.8', '1.12.2']) {
     const bundle = convertAnvilZipToEagler(zipBuf, { version, worldName: 'SkyBlock 2.1', allowCheats: true, keepInventory: true, playerName: 'Kaffein' });
     assert.equal(bundle.files.length, 4);
-    assert.deepEqual(bundle.spawn, { x: 0, y: 67, z: -3 });
+    const spawn = version === '1.8.8' ? { x: 0, y: 65, z: -16 } : { x: 0, y: 67, z: -3 };
+    assert.deepEqual(bundle.spawn, spawn);
     const level = readNbtBuffer(bundle.files[0].data).Data;
     assert.equal(level.LevelName, 'SkyBlock 2.1');
     assert.equal(level.generatorName, 'flat');
@@ -122,7 +123,9 @@ test('convertAnvilZipToEagler converts 1.16+ Palette chunks and 1.8 Nether chunk
     assert.equal(level.GameRules.keepInventory, 'true');
     assert.equal(level.GameRules.spawnRadius, '0');
     assert.equal(level.Player.SpawnForced, 1);
-    assert.equal(level.Player.SpawnY, 67);
+    assert.equal(level.GameType, version === '1.8.8' ? 2 : 0);
+    assert.equal(level.Player.playerGameType, 0);
+    assert.equal(level.Player.SpawnY, spawn.y);
     const playerFile = bundle.files.find(f => f.path.endsWith('/player/kaffein.dat'));
     assert.ok(playerFile);
 
@@ -165,7 +168,7 @@ test('generateConfiguredWorld creates level.dat matching Gaming tab settings', (
   assert.equal(level.RandomSeed, 123456n);
 });
 
-test('OneBlock, PvP Arena, and Bridge PvP generate valid void worlds with player spawn and chests', () => {
+test('OneBlock, PvP Arena, and Bridge PvP generate valid void worlds with a saved host spawn', () => {
   for (const [fn, expectedSource] of [
     [generateOneBlockWorld, 'oneblock-skyblock'],
     [generatePvpArenaWorld, 'pvp-duels-arena'],
@@ -182,6 +185,48 @@ test('OneBlock, PvP Arena, and Bridge PvP generate valid void worlds with player
   }
 });
 
+test('Bridge PvP 1.8.8 installs its arena, native scoreboard and scheduled command blocks', () => {
+  const world = generateBridgePvpWorld({ version: '1.8.8', keepInventory: true });
+  const level = readNbtBuffer(world.files[0].data).Data;
+  assert.equal(level.GameType, 2);
+  assert.equal(level.GameRules.keepInventory, 'false');
+  assert.equal(level.GameRules.loadSpawnChunks, 'true');
+  const chunks = world.files.filter(({ path }) => path.includes('/level0/'))
+    .map(({ data }) => readNbtBuffer(data).Level);
+  function block(x, y, z) {
+    const chunk = chunks.find(c => c.xPos === x >> 4 && c.zPos === z >> 4);
+    const section = chunk?.Sections.find(s => s.Y === y >> 4);
+    return section?.Blocks[((y & 15) << 8) | ((z & 15) << 4) | (x & 15)] ?? 0;
+  }
+  assert.ok(block(level.SpawnX, level.SpawnY - 1, level.SpawnZ));
+  for (let x = -28; x <= 28; x++) assert.equal(block(x, 64, 0), 159);
+  for (const x of [-39, 39]) {
+    assert.equal(block(x, 64, 0), 0);
+    assert.ok(block(x, 58, 0));
+  }
+  const clock = chunks.find(chunk => chunk.TileTicks?.length);
+  assert.equal(clock.TileTicks[0].i, 'minecraft:command_block');
+  assert.ok(clock.TileEntities.some(entity => entity.Command?.includes('Blue wins!')));
+  const board = readNbtBuffer(world.files.find(({ path }) => path.endsWith('/data/scoreboard.dat')).data).data;
+  assert.equal(board.DisplaySlots.slot_1, 'bp_lobby');
+  assert.ok(clock.TileEntities.some(entity => entity.Command?.includes('setdisplay sidebar bp_goals')));
+  assert.deepEqual(board.PlayerScores.map(({ Score }) => Score), [0, 0]);
+  assert.ok(!generateBridgePvpWorld({ version: '1.12.2' }).files.some(({ path }) => path.endsWith('/data/scoreboard.dat')));
+});
+
+test('Bridge Duos uses a four-player lobby and reserves the gold start pad for the host', () => {
+  const world = generateBridgePvpWorld({ worldType: 'bridge-duos', playerName: 'Owner' });
+  const commands = world.files.filter(f => f.path.includes('/level0/'))
+    .flatMap(f => readNbtBuffer(f.data).Level.TileEntities.map(entity => entity.Command).filter(Boolean));
+  assert.ok(commands.some(cmd => cmd.includes('score_bp_online_min=4') && cmd.includes('name=Owner')));
+  assert.ok(commands.some(cmd => cmd.includes('score_bp_ready_min=4')));
+  for (const team of ['Blue', 'Red']) {
+    assert.equal(commands.filter(cmd => cmd.includes('teams join ' + team)).length, 2);
+  }
+  const invite = createInvite({ joinCode: 'abc12', version: '1.8.8', worldType: 'bridge-duos' });
+  assert.equal(parseInvite(invite.invite).worldType, 'bridge-duos');
+});
+
 test('createInvite and parseInvite round-trip host mods and worldType for friend auto-sync', () => {
   const inv = createInvite({
     worldName: 'PvP Night',
@@ -196,4 +241,15 @@ test('createInvite and parseInvite round-trip host mods and worldType for friend
   assert.equal(parsed.worldType, 'pvp-arena');
   assert.equal(parsed.mods.length, 2);
   assert.equal(parsed.mods[1].s, 'sodium');
+});
+
+test('generateConfiguredWorld writes Version compound for 1.12.2 and 1.21', () => {
+  for (const version of ['1.12.2', '1.21']) {
+    const bundle = generateConfiguredWorld({ version, worldName: 'Modern World', seed: '42' });
+    const level = readNbtBuffer(bundle.files[0].data).Data;
+    assert.equal(level.DataVersion, 1343);
+    assert.equal(level.Version.Id, 1343);
+    assert.equal(level.Version.Name, '1.12.2');
+    assert.equal(level.Version.Snapshot, 0);
+  }
 });

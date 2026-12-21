@@ -770,6 +770,7 @@ function createView(t, url) {
   v.className = 'view';
   v.setAttribute('partition', t.incognito ? 'emi-incognito' : t.google ? 'persist:emi-google' : 'persist:emi');
   v.setAttribute('allowpopups', '');
+  v.setAttribute('allowfullscreen', '');
   v.setAttribute('webpreferences', 'contextIsolation=yes, sandbox=yes');
   v.src = url;
   t.view = v;
@@ -806,8 +807,8 @@ function createView(t, url) {
   });
   v.addEventListener('update-target-url', e => { if (t === active) setStatusLink(e.url); });
   v.addEventListener('found-in-page', e => { if (t === active && e.result) $('#find-count').textContent = `${e.result.activeMatchOrdinal || 0}/${e.result.matches || 0}`; });
-  v.addEventListener('enter-html-full-screen', () => { document.body.classList.add('html-fs'); syncViewportPreview(); });
-  v.addEventListener('leave-html-full-screen', () => { document.body.classList.remove('html-fs'); syncViewportPreview(); });
+  v.addEventListener('enter-html-full-screen', () => { document.body.classList.add('html-fs'); api.win('html-fs-on'); syncViewportPreview(); });
+  v.addEventListener('leave-html-full-screen', () => { document.body.classList.remove('html-fs'); api.win('html-fs-off'); syncViewportPreview(); });
   v.addEventListener('media-started-playing', () => { if (isLiveView()) { t.audible = true; updateTab(t); } });
   v.addEventListener('media-paused', () => { if (isLiveView()) { t.audible = false; updateTab(t); } });
   v.addEventListener('did-fail-load', e => {
@@ -1145,12 +1146,13 @@ function updateStatus() {
   $('#sb-tabs span').textContent = tabs.length;
   const v = S.settings.vpn;
   const sb = $('#sb-vpn');
-  sb.classList.toggle('on', !!v.enabled);
+  const proxyReady = !!v.enabled && !S.vpnBusy && !S.vpnError;
+  sb.classList.toggle('on', proxyReady);
   sb.hidden = !v.enabled && !S.vpnBusy && !S.vpnError;
   $('span', sb).textContent = S.vpnBusy ? (S.torProgress ? `${S.torProgress.route} · ${S.torProgress.progress}%` : 'Proxy connecting…')
     : S.vpnError ? 'Proxy unavailable · web blocked'
     : v.enabled ? `Proxy on · ${v.mode === 'tor' ? (S.torRoute || 'Tor') : 'Proxy'}${S.ip && S.ip.country ? ' · ' + S.ip.country : ''}` : 'Proxy off';
-  $('#btn-vpn').classList.toggle('on', !!v.enabled);
+  $('#btn-vpn').classList.toggle('on', proxyReady);
   $('#btn-vpn').classList.toggle('busy', S.vpnBusy);
 }
 
@@ -1438,6 +1440,7 @@ function vpnFormHtml() {
   const disabled = S.vpnBusy ? 'disabled' : '';
   const torModes = [
     ['auto', 'Automatic (last working route first)'],
+    ['restricted', 'Restricted network (HTTPS & TCP 443)'],
     ['bridges', 'Bridges only (automatic fallback)'],
     ['direct', 'Direct Tor only'],
     ['bridge', 'Snowflake only (two bridges)'],
@@ -1448,7 +1451,7 @@ function vpnFormHtml() {
   ];
   const torMode = torModes.some(([id]) => id === v.torConnection) ? v.torConnection : 'auto';
   return `
-    <div class="vpn-hero ${v.enabled ? 'on' : ''} ${S.vpnBusy ? 'busy' : ''}">
+    <div class="vpn-hero ${v.enabled && !S.vpnBusy && !S.vpnError ? 'on' : ''} ${S.vpnBusy ? 'busy' : ''}">
       <div class="vpn-orb">${icon('shield')}</div>
       <div class="txt"><b>${S.vpnBusy ? 'Connecting…' : S.vpnError ? 'Web requests blocked' : v.enabled ? 'Proxy enabled' : 'Not connected'}</b>
         <small class="vpn-sub" role="status">${esc(vpnStatusText(v))}</small></div>
@@ -1465,13 +1468,16 @@ function vpnFormHtml() {
           ${torModes.map(([id, label]) => `<option value="${id}" ${torMode === id ? 'selected' : ''}>${label}</option>`).join('')}
         </select>
       </label></div>
-      ${['auto', 'bridges', 'custom', 'webtunnel'].includes(torMode) ? `<div class="full">
+      ${['auto', 'restricted', 'bridges', 'custom', 'webtunnel'].includes(torMode) ? `<div class="full">
         <label>Custom Tor bridges
           <textarea class="inp" data-v="torBridges" rows="3" maxlength="12000" autocomplete="off" spellcheck="false" ${disabled}>${esc(v.torBridges)}</textarea>
         </label>
-        <div class="vpn-note">Paste one obfs4 or WebTunnel bridge per line. Automatic modes retry the last working route first, then try the remaining routes.</div>
+        <div class="vpn-note">${torMode === 'restricted'
+          ? 'Leave blank to try meek HTTPS then obfs4 on port 443. To try your own bridges first, paste WebTunnel or obfs4 (443) lines from bridges.torproject.org. No direct Tor or Snowflake attempts.'
+          : 'Paste one obfs4 or WebTunnel bridge per line. If Tor stalls at 10%, try Restricted network.'}</div>
       </div>` : ''}
       </div>
+      <div class="vpn-note">Tor covers Nexio browsing only. Web requests stay blocked until connected. Turning the proxy off allows direct browsing.</div>
       ${!S.torAvailable ? '<div class="vpn-note">Install Tor on Linux or reinstall Nexio on Windows.</div>'
         : !S.torBridgeAvailable ? '<div class="vpn-note">Bridges require Lyrebird. Install it on Linux or reinstall Nexio on Windows.</div>' : ''}`
     : `<div class="vpn-form">
@@ -2572,6 +2578,11 @@ function wireChrome() {
     const mx = $('[data-win="max"]');
     mx.innerHTML = icon(st.maximized ? 'restore' : 'max');
     mx.title = st.maximized ? 'Restore' : 'Maximize';
+    document.body.classList.toggle('win-fs', !!st.fullscreen);
+    if (!st.fullscreen && document.body.classList.contains('html-fs')) {
+      document.body.classList.remove('html-fs');
+      syncViewportPreview();
+    }
   });
   api.on('tor', p => {
     if (p.error) {

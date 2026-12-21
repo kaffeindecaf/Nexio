@@ -7,6 +7,17 @@ skips the direct attempt. Custom bridges only accepts obfs4 and WebTunnel
 lines from https://bridges.torproject.org/. The panel shows the current route,
 bootstrap progress and reason for fallback.
 
+Restricted network skips direct Tor and Snowflake, even if they worked
+previously. It tries any supplied WebTunnel and port 443 obfs4 bridges,
+then built-in meek HTTPS and port 443 obfs4. Custom bridges are optional.
+Use only on networks where Tor is permitted. An organization requiring
+an authenticated web proxy may block every route.
+
+At 10% Tor has connected but has yet to complete the relay handshake.
+When a fallback exists, Nexio gives direct Tor 12 seconds and bridges
+35 seconds to complete this step. After the handshake, the longer route
+timeout applies. Tor here is a browser proxy, not a system VPN.
+
 Nexio blocks browser web requests during startup and if the connection fails.
 Tor mode assigns regular tabs, private tabs, Google tabs and the browser UI
 separate SOCKS listeners, each with destination isolation. Check IP uses the

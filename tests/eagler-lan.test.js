@@ -9,6 +9,8 @@ const {
   createEaglerLan,
   parseInvite,
   createInvite,
+  checkJoinCompatibility,
+  normalizeVersion,
   sanitizePlayerName,
   validateClientUrl,
   validateRelayUrl,
@@ -514,4 +516,550 @@ test('setPresence hosting preserves mods and worldType in status().invite and cl
   assert.equal(stopped.invite, '');
   assert.equal(stopped.presence.worldType, '');
   assert.deepEqual(stopped.presence.mods, []);
+});
+
+function waitFor(predicate, timeoutMs = 1500, intervalMs = 15) {
+  return new Promise((resolve, reject) => {
+    const start = Date.now();
+    const tick = () => {
+      try {
+        const val = predicate();
+        if (val) return resolve(val);
+      } catch (err) {
+        return reject(err);
+      }
+      if (Date.now() - start >= timeoutMs) {
+        return reject(new Error('waitFor timed out'));
+      }
+      setTimeout(tick, intervalMs);
+    };
+    tick();
+  });
+}
+
+function sendRawBeacon(toPort, payload) {
+  const dgram = require('node:dgram');
+  return new Promise((resolve, reject) => {
+    const sock = dgram.createSocket('udp4');
+    const buf = Buffer.from(JSON.stringify(payload), 'utf8');
+    sock.send(buf, 0, buf.length, toPort, '127.0.0.1', err => {
+      const fromPort = sock.address().port;
+      sock.close();
+      if (err) reject(err);
+      else resolve(fromPort);
+    });
+  });
+}
+
+test('peer discovery, live username update, getPeers/listPeers, and stale pruning', async t => {
+  const dir = tempDir(t);
+  const lan = createEaglerLan({
+    dir,
+    port: 0,
+    bindAddress: '127.0.0.1',
+    peerTtlMs: 120,
+    beaconIntervalMs: 5000,
+    canUseLan: () => true
+  });
+  t.after(() => lan.close());
+
+  lan.configure({ noAdminMode: false, playerName: 'InitialUser' });
+  lan.install();
+  await waitFor(() => lan.status().lanActive && lan.getPort() > 0);
+
+  const port = lan.getPort();
+  assert.equal(lan.status().username, 'InitialUser');
+  assert.equal(lan.status().playerName, 'InitialUser');
+  assert.ok(lan.status().peerId);
+
+  // Send a hosting peer beacon to our loopback socket
+  const now = Date.now();
+  await sendRawBeacon(port, {
+    v: 1,
+    app: 'nexio-eagler',
+    type: 'beacon',
+    id: 'peer-host-001',
+    player: 'HostAlice',
+    status: 'hosting',
+    worldName: 'Co-op Base',
+    worldType: 'survival',
+    joinCode: 'room42',
+    relayUrl: DEFAULT_RELAYS[0],
+    version: '1.8.8',
+    ts: now
+  });
+
+  const peers = await waitFor(() => {
+    const list = lan.getPeers();
+    return list.length === 1 ? list : null;
+  });
+  assert.equal(peers[0].id, 'peer-host-001');
+  assert.equal(peers[0].username, 'HostAlice');
+  assert.equal(peers[0].player, 'HostAlice');
+  assert.equal(peers[0].hosting, true);
+  assert.equal(peers[0].status, 'hosting');
+  assert.equal(peers[0].worldName, 'Co-op Base');
+  assert.equal(peers[0].joinCode, 'room42');
+  assert.equal(peers[0].relayUrl, DEFAULT_RELAYS[0]);
+  assert.equal(peers[0].address, '127.0.0.1');
+  assert.equal(peers[0].timestamp, now);
+  assert.equal(lan.listPeers().length, 1);
+
+  // Live username update via setUsername() and updatePresence() alias
+  const updated = lan.setUsername('NewName_99');
+  assert.equal(updated.username, 'NewName_99');
+  assert.equal(updated.playerName, 'NewName_99');
+  const pres = lan.updatePresence({ status: 'playing', worldName: 'Creative' });
+  assert.equal(pres.presence.status, 'playing');
+  assert.equal(pres.presence.worldName, 'Creative');
+
+  // Verify stale peer pruning after peerTtlMs
+  await waitFor(() => lan.getPeers().length === 0, 1000, 20);
+  assert.deepEqual(lan.listPeers(), []);
+  assert.deepEqual(lan.status().peers, []);
+});
+
+test('join request accept and decline flow between two loopback LAN peers', async t => {
+  const hostDir = tempDir(t);
+  const clientDir = tempDir(t);
+
+  const hostRequests = [];
+  const clientResponses = [];
+
+  const host = createEaglerLan({
+    dir: hostDir,
+    port: 0,
+    bindAddress: '127.0.0.1',
+    beaconIntervalMs: 5000,
+    canUseLan: () => true,
+    onJoinRequest: req => hostRequests.push(req)
+  });
+  const client = createEaglerLan({
+    dir: clientDir,
+    port: 0,
+    bindAddress: '127.0.0.1',
+    beaconIntervalMs: 5000,
+    canUseLan: () => true
+  });
+  const unsubResponse = client.onJoinResponse(res => clientResponses.push(res));
+  t.after(() => {
+    unsubResponse();
+    host.close();
+    client.close();
+  });
+
+  host.configure({ noAdminMode: false, playerName: 'HostSteve' });
+  host.install();
+  host.updatePresence({
+    status: 'hosting',
+    worldName: 'LAN Survival',
+    joinCode: 'lan_99',
+    relayUrl: DEFAULT_RELAYS[1],
+    version: '1.8.8',
+    worldType: 'survival'
+  });
+
+  client.configure({ noAdminMode: false, playerName: 'JoinAlex' });
+  client.install();
+
+  await waitFor(() => host.status().lanActive && client.status().lanActive);
+  const hostPort = host.getPort();
+
+  // 1) Client sends join request -> Host accepts
+  const sent1 = client.sendJoinRequest('127.0.0.1', 'JoinAlex', { port: hostPort });
+  assert.equal(sent1.ok, true);
+  assert.equal(sent1.status, 'pending');
+  assert.ok(sent1.requestId);
+
+  const req1 = await waitFor(() => hostRequests[0] || null);
+  assert.equal(req1.requestId, sent1.requestId);
+  assert.equal(req1.fromUsername, 'JoinAlex');
+  assert.equal(req1.fromPeerId, client.status().peerId);
+  assert.equal(req1.fromAddress, '127.0.0.1');
+  assert.equal(typeof req1.timestamp, 'number');
+  assert.equal(host.getPendingJoinRequests().length, 1);
+
+  const acceptRes = host.respondJoinRequest(req1.requestId, true, {
+    hostUsername: 'HostSteve',
+    relayUrl: DEFAULT_RELAYS[1],
+    worldName: 'LAN Survival',
+    joinCode: 'lan_99',
+    version: '1.8.8'
+  });
+  assert.equal(acceptRes.ok, true);
+  assert.equal(acceptRes.accepted, true);
+  assert.equal(host.getPendingJoinRequests().length, 0);
+
+  // Duplicate respond should fail cleanly
+  assert.equal(host.respondJoinRequest(req1.requestId, true).ok, false);
+
+  const res1 = await waitFor(() => clientResponses[0] || null);
+  assert.equal(res1.requestId, sent1.requestId);
+  assert.equal(res1.accepted, true);
+  assert.equal(res1.hostUsername, 'HostSteve');
+  assert.equal(res1.relayUrl, DEFAULT_RELAYS[1]);
+  assert.equal(res1.worldName, 'LAN Survival');
+  assert.equal(res1.joinCode, 'lan_99');
+  assert.equal(res1.version, '1.8.8');
+  assert.equal(res1.reason, '');
+
+  // 2) Client sends second join request -> Host declines
+  const sent2 = client.sendJoinRequest('127.0.0.1', 'JoinAlex', { port: hostPort });
+  assert.equal(sent2.ok, true);
+
+  const req2 = await waitFor(() => hostRequests[1] || null);
+  assert.equal(req2.requestId, sent2.requestId);
+
+  const declineRes = host.respondJoinRequest(req2.requestId, false, { reason: 'World is full' });
+  assert.equal(declineRes.ok, true);
+  assert.equal(declineRes.accepted, false);
+
+  const res2 = await waitFor(() => clientResponses[1] || null);
+  assert.equal(res2.requestId, sent2.requestId);
+  assert.equal(res2.accepted, false);
+  assert.equal(res2.hostUsername, 'HostSteve');
+  assert.equal(res2.relayUrl, '');
+  assert.equal(res2.worldName, '');
+  assert.equal(res2.reason, 'World is full');
+});
+
+test('sendJoinRequest guards inactive LAN and invalid targets', t => {
+  const dir = tempDir(t);
+  const lan = createEaglerLan({ dir, disableSocket: true });
+  t.after(() => lan.close());
+
+  lan.install();
+  assert.equal(lan.sendJoinRequest('127.0.0.1', 'Alex').ok, false);
+  assert.equal(lan.respondJoinRequest('missing-req-id', true).ok, false);
+  assert.equal(lan.sendFriendRequest('127.0.0.1', { fromUsername: 'Alex' }).ok, false);
+  assert.equal(lan.sendFriendResponse('missing-req-id', true).ok, false);
+});
+
+test('unsolicited spoofed join-response packets are ignored', async t => {
+  const dir = tempDir(t);
+  const responses = [];
+  const client = createEaglerLan({
+    dir,
+    port: 0,
+    bindAddress: '127.0.0.1',
+    beaconIntervalMs: 5000,
+    canUseLan: () => true,
+    onJoinResponse: res => responses.push(res)
+  });
+  t.after(() => client.close());
+
+  client.configure({ noAdminMode: false, playerName: 'VictimUser' });
+  client.install();
+  await waitFor(() => client.status().lanActive && client.getPort() > 0);
+
+  await sendRawBeacon(client.getPort(), {
+    v: 1,
+    app: 'nexio-eagler',
+    type: 'join-response',
+    id: 'spoof-peer-999',
+    requestId: 'forged-req-1234',
+    accepted: true,
+    hostUsername: 'Attacker',
+    relayUrl: DEFAULT_RELAYS[0],
+    worldName: 'Evil World',
+    joinCode: 'bad99',
+    ts: Date.now()
+  });
+
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.equal(responses.length, 0);
+});
+
+test('UDP friend-request and friend-response accept/decline flow between two loopback peers', async t => {
+  const { createGamingFriends } = require('../lib/gaming-friends');
+  const aliceDir = tempDir(t);
+  const bobDir = tempDir(t);
+
+  const aliceFriends = createGamingFriends({ dir: aliceDir });
+  const bobFriends = createGamingFriends({ dir: bobDir });
+  aliceFriends.setUsername('Alice_MC');
+  bobFriends.setUsername('Bob_MC');
+
+  const alice = createEaglerLan({
+    dir: aliceDir,
+    port: 0,
+    bindAddress: '127.0.0.1',
+    beaconIntervalMs: 5000,
+    canUseLan: () => true,
+    onFriendResponse: res => aliceFriends.receiveFriendResponse(res)
+  });
+  const bob = createEaglerLan({
+    dir: bobDir,
+    port: 0,
+    bindAddress: '127.0.0.1',
+    beaconIntervalMs: 5000,
+    canUseLan: () => true,
+    onFriendRequest: req => bobFriends.receiveFriendRequest(req)
+  });
+  t.after(() => {
+    alice.close();
+    bob.close();
+  });
+
+  alice.configure({ noAdminMode: false, playerName: 'Alice_MC' });
+  alice.install();
+  bob.configure({ noAdminMode: false, playerName: 'Bob_MC' });
+  bob.install();
+
+  await waitFor(() => alice.status().lanActive && bob.status().lanActive);
+  const bobPort = bob.getPort();
+
+  // 1) Alice sends friend request to Bob -> Bob accepts -> both become friends
+  const out1 = aliceFriends.sendFriendRequest('Bob_MC');
+  assert.equal(out1.ok, true);
+  const aliceAcct = aliceFriends.getAccount();
+  const udpSent1 = alice.sendFriendRequest('127.0.0.1', {
+    requestId: out1.request.id,
+    fromUsername: aliceAcct.username,
+    fromAccountId: aliceAcct.accountId,
+    fromFriendCode: aliceAcct.friendCode,
+    message: 'Play SkyBlock?'
+  }, { port: bobPort });
+  assert.equal(udpSent1.ok, true);
+  assert.equal(udpSent1.requestId, out1.request.id);
+
+  await waitFor(() => bobFriends.getState().incomingRequests.length === 1);
+  const bobInc = bobFriends.getState().incomingRequests[0];
+  assert.equal(bobInc.id, out1.request.id);
+  assert.equal(bobInc.fromUsername, 'Alice_MC');
+  assert.equal(bobInc.fromFriendCode, aliceAcct.friendCode);
+  assert.equal(bobInc.message, 'Play SkyBlock?');
+
+  const bobAcc = bobFriends.acceptFriendRequest(bobInc.id);
+  assert.equal(bobAcc.ok, true);
+  const bobAcct = bobFriends.getAccount();
+  const udpResp1 = bob.sendFriendResponse(bobInc.id, true, {
+    fromUsername: bobAcct.username,
+    fromAccountId: bobAcct.accountId,
+    fromFriendCode: bobAcct.friendCode
+  });
+  assert.equal(udpResp1.ok, true);
+  assert.equal(udpResp1.accepted, true);
+
+  await waitFor(() => aliceFriends.listFriends().length === 1);
+  assert.equal(aliceFriends.listFriends()[0].username, 'Bob_MC');
+  assert.equal(aliceFriends.listFriends()[0].friendCode, bobAcct.friendCode);
+  assert.equal(aliceFriends.getState().outgoingRequests.length, 0);
+  assert.equal(bobFriends.listFriends()[0].username, 'Alice_MC');
+
+  // 2) Remove friendship and test decline flow
+  aliceFriends.removeFriend('Bob_MC');
+  bobFriends.removeFriend('Alice_MC');
+
+  const out2 = aliceFriends.sendFriendRequest('Bob_MC');
+  assert.equal(out2.ok, true);
+  const udpSent2 = alice.sendFriendRequest('127.0.0.1', {
+    requestId: out2.request.id,
+    fromUsername: aliceAcct.username
+  }, { port: bobPort });
+  assert.equal(udpSent2.ok, true);
+
+  await waitFor(() => bobFriends.getState().incomingRequests.length === 1);
+  const bobInc2 = bobFriends.getState().incomingRequests[0];
+  assert.equal(bobFriends.declineFriendRequest(bobInc2.id).ok, true);
+  assert.equal(bob.sendFriendResponse(bobInc2.id, false, { fromUsername: 'Bob_MC' }).ok, true);
+
+  await waitFor(() => aliceFriends.getState().outgoingRequests.length === 0);
+  assert.equal(aliceFriends.listFriends().length, 0);
+});
+
+test('3+ concurrent join requests are queued with unique IDs and carry map/version metadata', async t => {
+  const hostDir = tempDir(t);
+  const dirs = [tempDir(t), tempDir(t), tempDir(t)];
+  const hostRequests = [];
+  const responses = [[], [], []];
+
+  const host = createEaglerLan({
+    dir: hostDir,
+    port: 0,
+    bindAddress: '127.0.0.1',
+    beaconIntervalMs: 5000,
+    canUseLan: () => true,
+    onJoinRequest: req => hostRequests.push(req)
+  });
+  const clients = dirs.map((d, idx) => createEaglerLan({
+    dir: d,
+    port: 0,
+    bindAddress: '127.0.0.1',
+    beaconIntervalMs: 5000,
+    canUseLan: () => true,
+    onJoinResponse: res => responses[idx].push(res)
+  }));
+  t.after(() => {
+    host.close();
+    for (const c of clients) c.close();
+  });
+
+  host.configure({ noAdminMode: false, playerName: 'HostOne' });
+  host.install();
+  host.updatePresence({
+    status: 'hosting',
+    worldName: 'Bridge Arena 3+',
+    worldType: 'bridge-duos',
+    mapId: 'bridge-pvp-classic',
+    mapName: 'Classic Bridge',
+    gameMode: 'bridge-pvp',
+    playerCount: 1,
+    maxPlayers: 4,
+    joinCode: 'br_3p',
+    relayUrl: DEFAULT_RELAYS[0],
+    version: '1.12.2'
+  });
+
+  const names = ['PlayerTwo', 'PlayerThree', 'PlayerFour'];
+  clients.forEach((c, i) => {
+    c.configure({ noAdminMode: false, playerName: names[i] });
+    c.install();
+  });
+
+  await waitFor(() => host.status().lanActive && clients.every(c => c.status().lanActive));
+  const hostPort = host.getPort();
+
+  // Fire all 3 join requests concurrently
+  const sent = clients.map((c, i) => c.sendJoinRequest('127.0.0.1', names[i], { port: hostPort }));
+  assert.equal(sent.every(s => s.ok && s.requestId), true);
+  assert.equal(new Set(sent.map(s => s.requestId)).size, 3);
+
+  await waitFor(() => host.getPendingJoinRequests().length === 3);
+  const pending = host.getPendingJoinRequests();
+  assert.equal(pending.length, 3);
+  assert.deepEqual(new Set(pending.map(r => r.fromUsername)), new Set(names));
+
+  // Accept first two, decline third as full
+  const reqByName = new Map(pending.map(r => [r.fromUsername, r]));
+  assert.equal(host.respondJoinRequest(reqByName.get('PlayerTwo').requestId, true, { playerCount: 2 }).ok, true);
+  assert.equal(host.respondJoinRequest(reqByName.get('PlayerThree').requestId, true, { playerCount: 3 }).ok, true);
+  assert.equal(host.respondJoinRequest(reqByName.get('PlayerFour').requestId, false, { reason: 'Teams balanced' }).ok, true);
+  assert.equal(host.getPendingJoinRequests().length, 0);
+
+  await waitFor(() => responses.every(arr => arr.length === 1));
+  assert.equal(responses[0][0].accepted, true);
+  assert.equal(responses[0][0].version, '1.12.2');
+  assert.equal(responses[0][0].mapId, 'bridge-pvp-classic');
+  assert.equal(responses[0][0].mapName, 'Classic Bridge');
+  assert.equal(responses[0][0].worldType, 'bridge-duos');
+  assert.equal(responses[0][0].gameMode, 'bridge-pvp');
+  assert.equal(responses[0][0].playerCount, 2);
+  assert.equal(responses[0][0].maxPlayers, 4);
+
+  assert.equal(responses[1][0].accepted, true);
+  assert.equal(responses[1][0].version, '1.12.2');
+  assert.equal(responses[1][0].playerCount, 3);
+
+  assert.equal(responses[2][0].accepted, false);
+  assert.equal(responses[2][0].reason, 'Teams balanced');
+  assert.equal(responses[2][0].version, '');
+  assert.equal(responses[2][0].mapId, '');
+});
+
+test('beacons preserve 1.12.2 and 1.21 versions with enriched map metadata without hardcoding 1.8.8', async t => {
+  const dir = tempDir(t);
+  const lan = createEaglerLan({
+    dir,
+    port: 0,
+    bindAddress: '127.0.0.1',
+    beaconIntervalMs: 5000,
+    canUseLan: () => true
+  });
+  t.after(() => lan.close());
+
+  lan.configure({ noAdminMode: false, playerName: 'Listener' });
+  lan.install();
+  await waitFor(() => lan.status().lanActive && lan.getPort() > 0);
+
+  const now = Date.now();
+  await sendRawBeacon(lan.getPort(), {
+    v: 1,
+    app: 'nexio-eagler',
+    type: 'beacon',
+    id: 'peer-121-host',
+    player: 'ModernHost',
+    status: 'hosting',
+    worldName: 'Modern Skyblock',
+    worldType: 'skyblock',
+    mapId: 'skyblock-coop-v2',
+    mapName: 'Skyblock Co-op',
+    gameMode: 'survival',
+    playerCount: 3,
+    maxPlayers: 6,
+    joinCode: 'sb_21',
+    relayUrl: DEFAULT_RELAYS[1],
+    version: '1.21',
+    ts: now
+  });
+
+  await sendRawBeacon(lan.getPort(), {
+    v: 1,
+    app: 'nexio-eagler',
+    type: 'beacon',
+    id: 'peer-no-ver',
+    player: 'NoVerPeer',
+    status: 'online',
+    worldName: '',
+    ts: now
+  });
+
+  const peers = await waitFor(() => {
+    const list = lan.getPeers();
+    return list.length === 2 ? list : null;
+  });
+
+  const modern = peers.find(p => p.id === 'peer-121-host');
+  assert.equal(modern.version, '1.21');
+  assert.equal(modern.mapId, 'skyblock-coop-v2');
+  assert.equal(modern.mapName, 'Skyblock Co-op');
+  assert.equal(modern.gameMode, 'survival');
+  assert.equal(modern.worldType, 'skyblock');
+  assert.equal(modern.playerCount, 3);
+  assert.equal(modern.maxPlayers, 6);
+
+  const noVer = peers.find(p => p.id === 'peer-no-ver');
+  assert.equal(noVer.version, '');
+});
+
+test('normalizeVersion and checkJoinCompatibility detect version mismatches and full lobbies', () => {
+  assert.equal(normalizeVersion('1.8.8'), '1.8.8');
+  assert.equal(normalizeVersion('1.12.2'), '1.12.2');
+  assert.equal(normalizeVersion('mc-1.21.4'), '1.21.4');
+  assert.equal(normalizeVersion(''), '');
+
+  const match = checkJoinCompatibility({
+    version: '1.12.2',
+    mapId: 'bridge-pvp',
+    mapName: 'Bridge Arena',
+    worldType: 'bridge-duos',
+    gameMode: 'pvp',
+    playerCount: 2,
+    maxPlayers: 4
+  }, '1.12.2');
+  assert.equal(match.ok, true);
+  assert.equal(match.compatible, true);
+  assert.equal(match.versionMismatch, false);
+  assert.equal(match.isFull, false);
+  assert.equal(match.recommendedAction, 'join');
+  assert.equal(match.mapId, 'bridge-pvp');
+  assert.equal(match.mapName, 'Bridge Arena');
+
+  const majorDiff = checkJoinCompatibility({ version: '1.21', playerCount: 1, maxPlayers: 4 }, '1.8.8');
+  assert.equal(majorDiff.ok, false);
+  assert.equal(majorDiff.versionMismatch, true);
+  assert.equal(majorDiff.majorMismatch, true);
+  assert.equal(majorDiff.recommendedAction, 'switch-version');
+  assert.equal(majorDiff.recommendedVersion, '1.21');
+
+  const patchDiff = checkJoinCompatibility({ version: '1.12.2' }, '1.12');
+  assert.equal(patchDiff.ok, false);
+  assert.equal(patchDiff.versionMismatch, true);
+  assert.equal(patchDiff.majorMismatch, false);
+  assert.equal(patchDiff.recommendedAction, 'switch-version');
+
+  const full = checkJoinCompatibility({ version: '1.8.8', playerCount: 4, maxPlayers: 4 }, '1.8.8');
+  assert.equal(full.ok, false);
+  assert.equal(full.isFull, true);
+  assert.equal(full.recommendedAction, 'full');
 });

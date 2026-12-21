@@ -336,7 +336,8 @@ button.sb-item:hover { background: var(--panel2); color: var(--text); }
 #sb-vpn.on { color: #22c55e; }
 
 /* html5 fullscreen video etc. */
-body.html-fs .chrome, body.html-fs #statusbar { display: none; }
+body.html-fs .chrome, body.html-fs #statusbar, body.html-fs #sb-rail, body.html-fs #sb-panel { display: none; }
+body.html-fs #main-row { margin: 0; }
 body.html-fs #content { margin: 0; border: 0; border-radius: 0; }
 
 /* ------------------------------------------------------------ splash */
